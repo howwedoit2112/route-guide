@@ -16,7 +16,7 @@ from pathlib import Path
 from fastapi import Body, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from app import auth, db, logic
+from app import auth, db, geo, logic
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_DB_PATH = HERE / "data" / "route-guide.db"
@@ -513,6 +513,22 @@ def create_app(db_path: str) -> FastAPI:
     @app.get("/api/sync")
     def sync(user=Depends(require_user), conn=Depends(get_conn)):
         return logic.sync_payload(conn, user)
+
+    # --- Google Maps link resolver (Task 4) -------------------------------
+
+    @app.post("/api/resolve-link")
+    def resolve_link(body: dict | None = Body(default=None), user=Depends(require_admin)):
+        """Resolve a pasted Maps link; always 200, failures carry kind='error'.
+
+        Admin-only (Global Constraints field-level authority), and the fetch
+        itself is SSRF-guarded inside `geo.resolve_maps_link` — this handler
+        must never widen that guard by passing a custom fetch.
+        """
+        data = body if isinstance(body, dict) else {}
+        url = data.get("url")
+        if not isinstance(url, str) or not url.strip():
+            return geo.error_result("missing_url")
+        return geo.resolve_maps_link(url.strip())
 
     return app
 
