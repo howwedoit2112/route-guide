@@ -194,7 +194,7 @@
     - `GET /api/sync` → `logic.sync_payload` (any authenticated; `me` block reflects **current** role — skill rule: role refreshes on every sync)
 
 **Steps:**
-- [ ] **Step 1: Write failing tests** `server/tests/test_routes_stops.py`:
+- [x] **Step 1: Write failing tests** `server/tests/test_routes_stops.py`:
   ```python
   def test_admin_only_creates(client, driver):            # driver POST /api/routes -> 403
   def test_driver_can_patch_directions(client, driver):   # driver PATCH directions_text -> 200; audit_log.actor == driver username
@@ -210,9 +210,9 @@
   def test_sync_includes_me_with_current_role(client, admin): # promote user in DB -> next /api/sync me.role=='admin'
   def test_location_accepts_null_coords(client, admin):  # yard without lat/lon -> 201, payload has lat null
   ```
-- [ ] **Step 2:** Run → FAIL.
-- [ ] **Step 3:** Implement `logic.py` + endpoints. Ordering SQL: `ORDER BY CASE kind WHEN 'yard' THEN 0 WHEN 'delivery' THEN 2 ELSE 1 END, seq ASC, id ASC`.
-- [ ] **Step 4:** Run tests → PASS. **Step 5: Commit** — `feat: routes/locations/stops CRUD, audit, sync payload`
+- [x] **Step 2:** Run → FAIL.
+- [x] **Step 3:** Implement `logic.py` + endpoints. Ordering SQL: `ORDER BY CASE kind WHEN 'yard' THEN 0 WHEN 'delivery' THEN 2 ELSE 1 END, seq ASC, id ASC`.
+- [x] **Step 4:** Run tests → PASS. **Step 5: Commit** — `feat: routes/locations/stops CRUD, audit, sync payload`
 
 ---
 
