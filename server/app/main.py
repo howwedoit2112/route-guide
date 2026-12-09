@@ -1,4 +1,4 @@
-"""FastAPI app factory and the auth endpoints (Task 2).
+"""FastAPI app factory and the API endpoints (Tasks 2-3).
 
 The connection lifecycle is the plan's one rule: `get_conn` opens a fresh
 `sqlite3.connect(..., check_same_thread=False)` per request with
@@ -16,12 +16,18 @@ from pathlib import Path
 from fastapi import Body, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from app import auth, db
+from app import auth, db, logic
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_DB_PATH = HERE / "data" / "route-guide.db"
 
 SIGNUP_CODE_KEY = "signup_code"
+
+LOCATION_KINDS = ("farm", "yard", "plant")
+COORDS_SOURCES = ("pin", "osm_approx")
+STOP_KINDS = ("yard", "pickup", "delivery")
+STOP_LOCATION_KIND = {"yard": "yard", "pickup": "farm", "delivery": "plant"}
+APPROACHES = ("pull-in", "back-in", "drive-through")
 
 
 # --- dependencies ---------------------------------------------------------
@@ -84,6 +90,29 @@ def _user_payload(row) -> dict:
 
 def _error(status: int, code: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"error": code})
+
+
+def _as_float(value):
+    """Optional numeric field: None/'' -> None, else float; ValueError if bogus."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        raise ValueError("bool is not a coordinate")
+    return float(value)
+
+
+def _stop_payload(row) -> dict:
+    return {
+        "id": row["id"],
+        "route_id": row["route_id"],
+        "seq": row["seq"],
+        "kind": row["kind"],
+        "location_id": row["location_id"],
+        "approach": row["approach"],
+        "directions_text": row["directions_text"],
+        "notes": row["notes"],
+        "updated_at": row["updated_at"],
+    }
 
 
 # --- app factory ----------------------------------------------------------
@@ -197,6 +226,258 @@ def create_app(db_path: str) -> FastAPI:
     @app.get("/api/me")
     def me(user=Depends(require_user)):
         return _user_payload(user)
+
+    # --- routes / locations / stops (Task 3) ------------------------------
+
+    @app.post("/api/routes", status_code=201)
+    def create_route(
+        body: dict | None = Body(default=None),
+        user=Depends(require_admin),
+        conn=Depends(get_conn),
+    ):
+        data = body if isinstance(body, dict) else {}
+        code = str(data.get("code") or "").strip()
+        name = str(data.get("name") or "").strip()
+        if not code or not name:
+            return _error(400, "missing_fields")
+        now = auth.utcnow_iso()
+        try:
+            cur = conn.execute(
+                "INSERT INTO routes(code, name, created_by, created_at) VALUES (?,?,?,?)",
+                (code, name, user["id"], now),
+            )
+            conn.commit()
+        except sqlite3.IntegrityError:
+            conn.rollback()
+            return _error(409, "duplicate_code")
+        return {
+            "route": {
+                "id": cur.lastrowid,
+                "code": code,
+                "name": name,
+                "created_at": now,
+            }
+        }
+
+    @app.get("/api/routes")
+    def list_routes(user=Depends(require_user), conn=Depends(get_conn)):
+        rows = conn.execute("SELECT id, code, name FROM routes ORDER BY id").fetchall()
+        return [{"id": row["id"], "code": row["code"], "name": row["name"]} for row in rows]
+
+    @app.post("/api/locations", status_code=201)
+    def create_location(
+        body: dict | None = Body(default=None),
+        user=Depends(require_admin),
+        conn=Depends(get_conn),
+    ):
+        data = body if isinstance(body, dict) else {}
+        kind = str(data.get("kind") or "").strip()
+        name = str(data.get("name") or "").strip()
+        if not kind or not name:
+            return _error(400, "missing_fields")
+        if kind not in LOCATION_KINDS:
+            return _error(400, "invalid_kind")
+        coords_source = data.get("coords_source") or None
+        if coords_source is not None and coords_source not in COORDS_SOURCES:
+            return _error(400, "invalid_coords_source")
+        try:
+            lat = _as_float(data.get("lat"))
+            lon = _as_float(data.get("lon"))
+        except (TypeError, ValueError):
+            return _error(400, "invalid_coords")
+        address = data.get("address")
+        address = None if address is None else str(address)
+        maps_link = data.get("maps_link")
+        maps_link = None if maps_link is None else str(maps_link)
+
+        now = auth.utcnow_iso()
+        cur = conn.execute(
+            "INSERT INTO locations(kind, name, address, lat, lon, maps_link, "
+            "                        coords_source, created_at, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            (kind, name, address, lat, lon, maps_link, coords_source, now, now),
+        )
+        conn.commit()
+        row = conn.execute(
+            f"SELECT {logic.LOCATION_FIELDS} FROM locations WHERE id=?",
+            (cur.lastrowid,),
+        ).fetchone()
+        return {"location": logic.location_payload(row)}
+
+    @app.post("/api/stops", status_code=201)
+    def create_stop(
+        body: dict | None = Body(default=None),
+        user=Depends(require_admin),
+        conn=Depends(get_conn),
+    ):
+        data = body if isinstance(body, dict) else {}
+        kind = str(data.get("kind") or "").strip()
+        raw_route_id = data.get("route_id")
+        raw_seq = data.get("seq")
+        raw_location_id = data.get("location_id")
+        if raw_route_id is None or raw_seq is None or not kind or raw_location_id is None:
+            return _error(400, "missing_fields")
+        try:
+            route_id = int(raw_route_id)
+            seq = int(raw_seq)
+            location_id = int(raw_location_id)
+        except (TypeError, ValueError):
+            return _error(400, "invalid_value")
+        if kind not in STOP_KINDS:
+            return _error(400, "invalid_kind")
+        if conn.execute("SELECT id FROM routes WHERE id=?", (route_id,)).fetchone() is None:
+            return _error(400, "unknown_route")
+        location = conn.execute(
+            "SELECT id, kind FROM locations WHERE id=?", (location_id,)
+        ).fetchone()
+        if location is None:
+            return _error(400, "unknown_location")
+        # The shared-yard/plant design rests on this invariant.
+        if STOP_LOCATION_KIND[kind] != location["kind"]:
+            return _error(400, "kind_mismatch")
+        approach = data.get("approach") or None
+        if approach is not None and approach not in APPROACHES:
+            return _error(400, "invalid_approach")
+
+        now = auth.utcnow_iso()
+        cur = conn.execute(
+            "INSERT INTO stops(route_id, seq, kind, location_id, approach, "
+            "                   directions_text, notes, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (
+                route_id,
+                seq,
+                kind,
+                location_id,
+                approach,
+                data.get("directions_text"),
+                data.get("notes"),
+                now,
+            ),
+        )
+        conn.commit()
+        row = conn.execute(
+            f"SELECT {logic.STOP_FIELDS} FROM stops WHERE id=?", (cur.lastrowid,)
+        ).fetchone()
+        return {"stop": _stop_payload(row)}
+
+    @app.patch("/api/stops/{stop_id}")
+    def update_stop(
+        stop_id: int,
+        body: dict | None = Body(default=None),
+        user=Depends(require_user),
+        conn=Depends(get_conn),
+    ):
+        data = body if isinstance(body, dict) else {}
+        row = conn.execute(
+            f"SELECT {logic.STOP_FIELDS} FROM stops WHERE id=?", (stop_id,)
+        ).fetchone()
+        if row is None or row["deleted"]:
+            return _error(404, "not_found")
+
+        allowed = ("seq", "kind", "location_id", "directions_text", "notes")
+        unknown = set(data) - set(allowed)
+        if unknown:
+            return _error(400, "invalid_field")
+
+        # Field-level authority: drivers contribute directions/notes only.
+        structural = [field for field in ("seq", "kind", "location_id") if field in data]
+        if structural and user["role"] != "admin":
+            return _error(403, "admin only")
+
+        changes = {}
+        if "seq" in data:
+            try:
+                seq = int(data["seq"])
+            except (TypeError, ValueError):
+                return _error(400, "invalid_value")
+            if seq != row["seq"]:
+                changes["seq"] = seq
+        if "kind" in data:
+            kind = str(data["kind"]).strip()
+            if kind not in STOP_KINDS:
+                return _error(400, "invalid_kind")
+            if kind != row["kind"]:
+                changes["kind"] = kind
+        if "location_id" in data:
+            try:
+                location_id = int(data["location_id"])
+            except (TypeError, ValueError):
+                return _error(400, "invalid_value")
+            if location_id != row["location_id"]:
+                changes["location_id"] = location_id
+        for field in ("directions_text", "notes"):
+            if field in data:
+                value = data[field]
+                if value is not None and not isinstance(value, str):
+                    return _error(400, "invalid_value")
+                if value != row[field]:
+                    changes[field] = value
+
+        if "kind" in changes or "location_id" in changes:
+            new_kind = changes.get("kind", row["kind"])
+            new_location_id = changes.get("location_id", row["location_id"])
+            location = conn.execute(
+                "SELECT id, kind FROM locations WHERE id=?", (new_location_id,)
+            ).fetchone()
+            if location is None:
+                return _error(400, "unknown_location")
+            if STOP_LOCATION_KIND[new_kind] != location["kind"]:
+                return _error(400, "kind_mismatch")
+
+        if changes:
+            # Field names come from the fixed allowlist above, never the body.
+            assignments = ", ".join(f"{field}=?" for field in changes)
+            conn.execute(
+                f"UPDATE stops SET {assignments}, updated_at=? WHERE id=?",
+                (*changes.values(), auth.utcnow_iso(), stop_id),
+            )
+            for field, new_value in changes.items():
+                logic.audit(
+                    conn,
+                    "stops",
+                    stop_id,
+                    field,
+                    row[field],
+                    new_value,
+                    user["username"],
+                )
+            conn.commit()
+
+        updated = conn.execute(
+            f"SELECT {logic.STOP_FIELDS} FROM stops WHERE id=?", (stop_id,)
+        ).fetchone()
+        return {"stop": _stop_payload(updated)}
+
+    @app.delete("/api/stops/{stop_id}")
+    def delete_stop(
+        stop_id: int,
+        user=Depends(require_admin),
+        conn=Depends(get_conn),
+    ):
+        row = conn.execute(
+            "SELECT id, deleted FROM stops WHERE id=?", (stop_id,)
+        ).fetchone()
+        if row is None:
+            return _error(404, "not_found")
+        if not row["deleted"]:
+            conn.execute(
+                "UPDATE stops SET deleted=1, updated_at=? WHERE id=?",
+                (auth.utcnow_iso(), stop_id),
+            )
+            conn.commit()
+        return {"ok": True}
+
+    @app.get("/api/routes/{code}/full")
+    def route_full(code: str, user=Depends(require_user), conn=Depends(get_conn)):
+        payload = logic.route_full(conn, code)
+        if payload is None:
+            return _error(404, "not_found")
+        return payload
+
+    @app.get("/api/sync")
+    def sync(user=Depends(require_user), conn=Depends(get_conn)):
+        return logic.sync_payload(conn, user)
 
     return app
 

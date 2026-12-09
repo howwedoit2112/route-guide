@@ -8,10 +8,9 @@ The signup code and fixture password are imported from `server/tests/conftest.py
 import hashlib
 from types import SimpleNamespace
 
-from fastapi import Depends, FastAPI
+from fastapi import FastAPI
 
 from app import main as app_main
-from app.main import require_admin, require_user
 from conftest import FIXTURE_PASSWORD as ADMIN_PW, TEST_SIGNUP_CODE as SIGNUP_CODE
 
 NEW_PW = "brand-new-password"
@@ -244,24 +243,18 @@ def test_driver_gets_403_on_admin_endpoint(client, admin):
     token = _login(client, "relief_driver", NEW_PW).json()["token"]
     headers = {"Authorization": f"Bearer {token}"}
 
-    # Task 2 ships no admin-only routes yet, so mount probes on the live app to
-    # prove require_user/require_admin themselves (Task 3 reuses them as-is).
-    client.app.router.add_api_route(
-        "/api/routes", lambda: {"ok": True}, methods=["POST"], dependencies=[Depends(require_admin)]
-    )
-    client.app.router.add_api_route(
-        "/api/probe", lambda: {"ok": True}, methods=["POST"], dependencies=[Depends(require_user)]
-    )
-
-    assert client.post("/api/routes").status_code == 401
-    assert client.post("/api/routes", headers=headers).status_code == 403
+    # Task 3 mounts the real admin-only route, so no probe routes are needed:
+    # this now exercises require_admin/require_user themselves.
+    payload = {"code": "Z-1", "name": "Probe route"}
+    assert client.post("/api/routes", json=payload).status_code == 401
+    assert client.post("/api/routes", json=payload, headers=headers).status_code == 403
     # ...and the gate admits the role it exists for: an admin token passes, so a
     # "403 for everyone" mutant cannot survive on the driver 403 alone.
-    assert client.post("/api/routes", headers=_auth(admin)).status_code == 200
+    assert client.post("/api/routes", json=payload, headers=_auth(admin)).status_code == 201
     # same path shape behind require_user: the driver is allowed, so the 403 above
     # is the role check, not a broken route
-    assert client.post("/api/probe", headers=headers).status_code == 200
-    assert client.post("/api/probe").status_code == 401
+    assert client.get("/api/routes", headers=headers).status_code == 200
+    assert client.get("/api/routes").status_code == 401
 
 
 def test_prune_and_inactive_and_ip_fallbacks(client, admin, conn):
