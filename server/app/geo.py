@@ -70,12 +70,13 @@ def _result(kind: str, *, lat=None, lon=None, address=None, place_name=None, rea
     }
 
 
-def _error(reason: str) -> dict:
-    return _result("error", reason=reason)
-
-
 def error_result(reason: str) -> dict:
-    """The locked error shape, for callers that reject before fetching."""
+    """The single error shape: every failure path, internal or caller-facing.
+
+    `resolve_maps_link` returns it, and callers that reject before fetching
+    (`POST /api/resolve-link` with a missing `url`) reuse it so there is one
+    spelling of the locked dict.
+    """
     return _result("error", reason=reason)
 
 
@@ -106,6 +107,11 @@ def check_url_allowed(url: str) -> str | None:
     host = (parts.hostname or "").lower().rstrip(".")
     if not host:
         return "missing_host"
+    # A single trailing dot is the same DNS name ('google.com.'), but a leading
+    # dot or an empty internal label ('..google.com', 'google..com') is not a
+    # host at all — refuse it rather than let endswith() match its suffix.
+    if host.startswith(".") or ".." in host:
+        return "host_not_allowed"
     for allowed in ALLOWED_HOSTS:
         # Label boundary: 'goo.gl' matches 'goo.gl' and 'maps.goo.gl' but never
         # 'goo.gl.evil.tld'; 'google.com' never matches 'evil-google.com'.
@@ -269,33 +275,33 @@ def resolve_maps_link(url: str, fetch=None) -> dict:
 
     reason = check_url_allowed(url)
     if reason is not None:
-        return _error(reason)
+        return error_result(reason)
 
     try:
         final_url, status = fetch(url, FETCH_TIMEOUT)
     except BlockedURL as exc:
-        return _error(exc.reason)
+        return error_result(exc.reason)
     except Exception:
-        return _error("fetch_failed")
+        return error_result("fetch_failed")
 
     try:
         status = int(status)
     except (TypeError, ValueError):
-        return _error("bad_response")
+        return error_result("bad_response")
 
     if status != 200:
-        return _error(f"http_{status}")
+        return error_result(f"http_{status}")
 
     # Defence in depth for injected fetches: the effective URL gets the same
     # treatment as every hop of the real walk.
     reason = check_url_allowed(final_url)
     if reason is not None:
-        return _error(reason)
+        return error_result(reason)
 
     try:
         parsed = _parse(final_url)
     except Exception:
-        return _error("parse_failed")
+        return error_result("parse_failed")
     if parsed is None:
-        return _error("unrecognized_url")
+        return error_result("unrecognized_url")
     return parsed

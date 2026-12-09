@@ -12,6 +12,7 @@ import hmac
 import os
 import sqlite3
 from pathlib import Path
+from typing import Any
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -517,8 +518,14 @@ def create_app(db_path: str) -> FastAPI:
     # --- Google Maps link resolver (Task 4) -------------------------------
 
     @app.post("/api/resolve-link")
-    def resolve_link(body: dict | None = Body(default=None), user=Depends(require_admin)):
+    def resolve_link(body: Any = Body(default=None), user=Depends(require_admin)):
         """Resolve a pasted Maps link; always 200, failures carry kind='error'.
+
+        `body` is `Any`, not `dict`: a JSON list/string is a request-shape
+        oddity, and the plan's contract is "always 200; failures carry
+        kind:error" — typing it `dict` made FastAPI answer 422 instead. Full
+        422/500 error-envelope unification is deferred to the PWA plan
+        (controller ruling, Task 4 review).
 
         Admin-only (Global Constraints field-level authority), and the fetch
         itself is SSRF-guarded inside `geo.resolve_maps_link` — this handler
