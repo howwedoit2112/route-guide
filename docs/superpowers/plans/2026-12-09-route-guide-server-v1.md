@@ -72,9 +72,9 @@
 - `meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)`
 
 **Steps:**
-- [ ] **Step 1: Verify repo state — do not re-init.** The repo is already initialized on branch `server-v1` and `.gitignore` already contains `.venv/ __pycache__/ *.pyc server/data/ FIRST-LOGINS.txt .pytest_cache/ .superpowers/`. Confirm both; recreate nothing.
-- [ ] **Step 2:** `uv venv server/.venv` then `uv pip install --python server/.venv/Scripts/python.exe fastapi uvicorn httpx python-multipart pillow pytest tzdata`
-- [ ] **Step 3: Write failing tests** `server/tests/test_db.py`:
+- [x] **Step 1: Verify repo state — do not re-init.** The repo is already initialized on branch `server-v1` and `.gitignore` already contains `.venv/ __pycache__/ *.pyc server/data/ FIRST-LOGINS.txt .pytest_cache/ .superpowers/`. Confirm both; recreate nothing.
+- [x] **Step 2:** `uv venv server/.venv` then `uv pip install --python server/.venv/Scripts/python.exe fastapi uvicorn httpx python-multipart pillow pytest tzdata`
+- [x] **Step 3: Write failing tests** `server/tests/test_db.py`:
   ```python
   def test_connect_creates_schema_idempotent(tmp_path): # connect twice; second call no error;
       # table assertion MUST filter: SELECT name FROM sqlite_master
@@ -88,14 +88,14 @@
   def test_photo_client_uuid_unique(tmp_path):          # two ACTIVE photos same client_uuid -> IntegrityError
   def test_schema_version_recorded(tmp_path):           # meta row schema_version == db.SCHEMA_VERSION
   ```
-- [ ] **Step 4:** Run tests → FAIL (no module `app.db`).
-- [ ] **Step 5:** Implement `db.py` with `connect()` + the exact schema above (including the partial unique index and the `schema_version` meta row).
-- [ ] **Step 6:** Run tests → PASS.
-- [ ] **Step 7: Implement `manage.py`** (`init-db`, `signup-code show|rotate`). **`conftest.py` — fixture-by-fixture contract (later tasks MUST use these exact fixtures; never invent parallel ones):**
+- [x] **Step 4:** Run tests → FAIL (no module `app.db`).
+- [x] **Step 5:** Implement `db.py` with `connect()` + the exact schema above (including the partial unique index and the `schema_version` meta row).
+- [x] **Step 6:** Run tests → PASS.
+- [x] **Step 7: Implement `manage.py`** (`init-db`, `signup-code show|rotate`). **`conftest.py` — fixture-by-fixture contract (later tasks MUST use these exact fixtures; never invent parallel ones):**
   - Task 1 owns: session-scoped env setup — `ROUTE_GUIDE_MIRROR=off` and `ROUTE_GUIDE_PHOTOS` → a tmp dir, set **before importing `app`**; fixtures `db_path` (tmp file path) and `conn` (opens `db.connect(db_path)`, yields, closes).
   - Task 2 adds: `client` (TestClient over `create_app(db_path)` with `signup_code` pre-inserted into `meta`), `admin` and `driver` (user rows + tokens via `auth.create_session(conn, user_id)`, each returning `{id, username, token, role}`).
   - Task 5 adds: `stop` — a **factory** fixture creating route → location → stop through the API as admin and returning `{route_id, location_id, stop_id}`, so `client, admin, stop` compose.
-- [ ] **Step 8: Commit** — `git add -A && git commit -m "feat: schema, db helper, signup-code CLI"`
+- [x] **Step 8: Commit** — `git add -A && git commit -m "feat: schema, db helper, signup-code CLI"`
 
 ---
 
