@@ -46,3 +46,78 @@ def conn(db_path):
         yield connection
     finally:
         connection.close()
+
+
+# --- Task 2 fixtures ------------------------------------------------------
+# Contract from the plan (Task 1 Step 7): `client` is a TestClient over
+# create_app(db_path) with the signup code pre-inserted into meta; `admin` and
+# `driver` are user rows plus sessions, each returned as
+# {id, username, token, role}. The signup code and fixture password are fixed
+# literals because tests must be able to type them.
+
+TEST_SIGNUP_CODE = "task2-signup-code"
+FIXTURE_PASSWORD = "fixture-password-123"
+
+
+@pytest.fixture
+def client(db_path):
+    """TestClient over create_app(db_path), signup code already in `meta`."""
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    connection = db.connect(db_path)
+    try:
+        connection.execute(
+            "INSERT INTO meta(key, value) VALUES ('signup_code', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (TEST_SIGNUP_CODE,),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    with TestClient(create_app(db_path)) as test_client:
+        yield test_client
+
+
+def _make_user(db_path, username, role):
+    from app import auth
+
+    connection = db.connect(db_path)
+    try:
+        pw_hash, salt, n, r, p = auth.hash_password(FIXTURE_PASSWORD)
+        cur = connection.execute(
+            "INSERT INTO users(username, display_name, role, pw_hash, pw_salt, "
+            "                  pw_n, pw_r, pw_p, created_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                username,
+                username.capitalize(),
+                role,
+                pw_hash,
+                salt,
+                n,
+                r,
+                p,
+                auth.utcnow_iso(),
+            ),
+        )
+        user_id = cur.lastrowid
+        if user_id is None:  # pragma: no cover - an INSERT always sets it
+            raise RuntimeError("INSERT did not return a row id")
+        token = auth.create_session(connection, user_id)
+        connection.commit()
+    finally:
+        connection.close()
+    return {"id": user_id, "username": username, "token": token, "role": role}
+
+
+@pytest.fixture
+def admin(db_path):
+    return _make_user(db_path, "admin", "admin")
+
+
+@pytest.fixture
+def driver(db_path):
+    return _make_user(db_path, "driver", "driver")
