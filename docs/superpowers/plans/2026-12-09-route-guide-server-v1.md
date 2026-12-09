@@ -127,7 +127,7 @@
 - `GET /api/me` (bearer) → `{id,username,display_name,role}`
 
 **Steps:**
-- [ ] **Step 1: Write failing tests** `server/tests/test_auth.py`:
+- [x] **Step 1: Write failing tests** `server/tests/test_auth.py`:
   ```python
   def test_register_requires_signup_code(client):        # no/wrong code -> 400 bad_signup_code
   def test_register_creates_driver(client, admin):       # with code -> 201, role=='driver'
@@ -144,10 +144,10 @@
   def test_health_open(client):                          # /api/health 200 no auth
   def test_module_app_builds():                          # import app.main; module-level `app` is a FastAPI instance (uvicorn app.main:app must work)
   ```
-- [ ] **Step 2:** Run → FAIL.
-- [ ] **Step 3:** Implement `auth.py` (scrypt per Global Constraints; normalized-subject throttle: delete rows older than 15 min, count, block at ≥5) and `main.py` (factory + routers + health + module-level `app`). Add the `client`/`admin`/`driver` conftest fixtures exactly per the Task 1 Step 7 contract.
-- [ ] **Step 4:** Extend `manage.py`: `create-admin` (interactive password once; writes temp password file `FIRST-LOGINS.txt` per FuelLog pattern, gitignored), `print-session <username>` (mints via `auth.create_session`, prints token).
-- [ ] **Step 5:** Run tests → PASS. **Step 6: Commit** — `feat: auth, sessions, throttle, roles, admin CLI`
+- [x] **Step 2:** Run → FAIL.
+- [x] **Step 3:** Implement `auth.py` (scrypt per Global Constraints; normalized-subject throttle: delete rows older than 15 min, count, block at ≥5) and `main.py` (factory + routers + health + module-level `app`). Add the `client`/`admin`/`driver` conftest fixtures exactly per the Task 1 Step 7 contract.
+- [x] **Step 4:** Extend `manage.py`: `create-admin` (interactive password once; writes temp password file `FIRST-LOGINS.txt` per FuelLog pattern, gitignored), `print-session <username>` (mints via `auth.create_session`, prints token).
+- [x] **Step 5:** Run tests → PASS. **Step 6: Commit** — `feat: auth, sessions, throttle, roles, admin CLI`
 
 ---
 
