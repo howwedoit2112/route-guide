@@ -97,9 +97,15 @@ def test_connect_creates_schema_idempotent(tmp_path):
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
         )
     }
+    journal_mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+    busy_timeout = conn.execute("PRAGMA busy_timeout").fetchone()[0]
+    row_factory = conn.row_factory
     conn.close()
     assert names == APP_TABLES
     assert len(names) == 9
+    assert journal_mode.lower() == "wal"
+    assert busy_timeout == 5000
+    assert row_factory is sqlite3.Row
 
 
 def test_lat_lon_nullable(tmp_path):
@@ -131,7 +137,7 @@ def test_approach_check(tmp_path):
     conn = _connect(tmp_path)
     route_id = _route(conn)
     loc_id = _location(conn)
-    for i, approach in enumerate(("pull-in", "back-in", None)):
+    for i, approach in enumerate(("pull-in", "back-in", "drive-through", None)):
         _stop(conn, route_id=route_id, location_id=loc_id, seq=i, approach=approach)
     with pytest.raises(sqlite3.IntegrityError):
         _stop(conn, route_id=route_id, location_id=loc_id, seq=9, approach="sideways")

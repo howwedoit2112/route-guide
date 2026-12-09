@@ -10,6 +10,7 @@ Fixture contract (later tasks extend, never replace):
 """
 
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -22,6 +23,13 @@ os.environ["ROUTE_GUIDE_PHOTOS"] = tempfile.mkdtemp(prefix="route-guide-photos-"
 import pytest  # noqa: E402
 
 from app import db  # noqa: E402
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _cleanup_photo_dir():
+    """Delete the throwaway photo storage directory when the session ends."""
+    yield
+    shutil.rmtree(os.environ["ROUTE_GUIDE_PHOTOS"], ignore_errors=True)
 
 
 @pytest.fixture

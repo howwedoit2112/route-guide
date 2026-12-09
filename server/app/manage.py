@@ -71,7 +71,7 @@ def signup_code_show(path=None) -> str:
 
 
 def signup_code_rotate(path=None) -> str:
-    """Generate, store, and print a fresh signup code (the only time it is shown)."""
+    """Generate, store, and print a fresh signup code."""
     path = path or _db_path()
     code = secrets.token_urlsafe(18)
     conn = db.connect(path)
