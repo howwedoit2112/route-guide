@@ -204,8 +204,8 @@
   def test_route_full_ordering(client, admin):           # yard seq0 + pickup seq2 + pickup seq1 + delivery -> payload order [yard, seq1, seq2, delivery]
   def test_route_full_excludes_deleted(client, admin):
   def test_route_full_unknown_code_404(client, admin):
-  def test_route_full_lists_photos(client, admin, stop): # stop's photo appears in /full stop element
-  def test_sync_includes_tombstones(client, admin, stop): # soft-delete stop -> /api/sync contains it with deleted==1
+  def test_route_full_lists_photos(client, admin):      # create the stop INLINE via client+admin (the `stop` factory fixture only arrives in Task 5); attach a photo -> it appears in the /full stop element
+  def test_sync_includes_tombstones(client, admin):     # create the stop inline; soft-delete it -> /api/sync contains it with deleted==1
   def test_patch_writes_audit(client, admin):            # PATCH directions_text -> audit_log row old/new/actor
   def test_sync_includes_me_with_current_role(client, admin): # promote user in DB -> next /api/sync me.role=='admin'
   def test_location_accepts_null_coords(client, admin):  # yard without lat/lon -> 201, payload has lat null
