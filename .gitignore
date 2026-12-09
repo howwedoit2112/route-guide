@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+server/data/
+FIRST-LOGINS.txt
+.pytest_cache/
+.superpowers/
