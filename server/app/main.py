@@ -28,6 +28,17 @@ COORDS_SOURCES = ("pin", "osm_approx")
 STOP_KINDS = ("yard", "pickup", "delivery")
 STOP_LOCATION_KIND = {"yard": "yard", "pickup": "farm", "delivery": "plant"}
 APPROACHES = ("pull-in", "back-in", "drive-through")
+# POST /api/stops is PATCH's mirror image: same fields, same 400 invalid_field
+# on anything else (Minors 4/5 — symmetry, not two contracts).
+STOP_BODY_FIELDS = (
+    "route_id",
+    "seq",
+    "kind",
+    "location_id",
+    "approach",
+    "directions_text",
+    "notes",
+)
 
 
 # --- dependencies ---------------------------------------------------------
@@ -311,6 +322,8 @@ def create_app(db_path: str) -> FastAPI:
         conn=Depends(get_conn),
     ):
         data = body if isinstance(body, dict) else {}
+        if set(data) - set(STOP_BODY_FIELDS):
+            return _error(400, "invalid_field")
         kind = str(data.get("kind") or "").strip()
         raw_route_id = data.get("route_id")
         raw_seq = data.get("seq")
@@ -335,7 +348,10 @@ def create_app(db_path: str) -> FastAPI:
         # The shared-yard/plant design rests on this invariant.
         if STOP_LOCATION_KIND[kind] != location["kind"]:
             return _error(400, "kind_mismatch")
-        approach = data.get("approach") or None
+        # Same enum-or-NULL rule as PATCH and the schema CHECK: an empty string
+        # is NOT a way to say NULL (explicit `null` is, and is what the Task 6
+        # importer sends) — Minor 5, POST/PATCH symmetry.
+        approach = data.get("approach")
         if approach is not None and approach not in APPROACHES:
             return _error(400, "invalid_approach")
 
@@ -375,6 +391,16 @@ def create_app(db_path: str) -> FastAPI:
         if row is None or row["deleted"]:
             return _error(404, "not_found")
 
+        # Field-level authority runs FIRST, and it is universal: drivers own
+        # directions_text/notes; every other key — the structural fields
+        # (seq/kind/location_id/approach, where a wrong value sends a relief
+        # driver to the wrong side of a farm) *and* an unknown one — is
+        # admin-only. Checking the role before the unknown-key check is what
+        # makes "authority before validation" hold everywhere: a driver gets
+        # 403, never a 400 hint. (Minor 4.)
+        if user["role"] != "admin" and set(data) - {"directions_text", "notes"}:
+            return _error(403, "admin only")
+
         allowed = (
             "seq",
             "kind",
@@ -386,18 +412,6 @@ def create_app(db_path: str) -> FastAPI:
         unknown = set(data) - set(allowed)
         if unknown:
             return _error(400, "invalid_field")
-
-        # Field-level authority: drivers contribute directions/notes only.
-        # `approach` is structural (safety-critical: a wrong value sends a relief
-        # driver to the wrong side of a farm), so it is admin-curated and audited;
-        # the admin check runs BEFORE validation so a driver gets 403, not 400.
-        structural = [
-            field
-            for field in ("seq", "kind", "location_id", "approach")
-            if field in data
-        ]
-        if structural and user["role"] != "admin":
-            return _error(403, "admin only")
 
         changes = {}
         if "seq" in data:

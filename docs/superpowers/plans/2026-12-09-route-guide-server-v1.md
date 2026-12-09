@@ -172,7 +172,7 @@
                 "photos": [{"id": 0, "caption": null, "client_uuid": "...", "thumb_path": "...", "created_at": "..."}]}]}
     ```
     Unknown route code → **404** (this is also the importer's "have I imported yet?" probe).
-  - `logic.sync_payload(conn, user_row) -> dict` — full snapshot **including tombstones** (deleted stops/photos with `deleted:1` and `updated_at`, so a merge-only client can ever learn about deletes; "exclude deleted" + "never delete-then-reinsert" is jointly broken without them). Exact shape:
+  - `logic.sync_payload(conn, user_row) -> dict` — full snapshot **including tombstones** (deleted stops carry `deleted:1` and `updated_at`; deleted photos carry `deleted:1` only — the locked photo element has no `updated_at` and v1's `photos` table has no such column, so a merge-only client learns photo deletes from the `deleted:1` rows; "exclude deleted" + "never delete-then-reinsert" is jointly broken without them). Exact shape:
     ```json
     {"me": {"id": 0, "username": "...", "display_name": null, "role": "driver"},
      "routes": [{"id": 0, "code": "...", "name": "...", "created_at": "..."}],
