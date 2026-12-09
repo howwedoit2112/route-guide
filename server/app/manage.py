@@ -93,6 +93,11 @@ def create_admin(username: str, display_name=None, password=None, path=None) -> 
     The temporary password is appended to `server/FIRST-LOGINS.txt` (gitignored,
     the FuelLog pattern) so it can be handed out; Derek changes it afterwards.
     Returns True when the account was created.
+
+    The prompt uses `getpass`, which reads the console directly: piping stdin
+    (`echo pw | python -m app.manage create-admin ...`) hangs. For scripted or
+    non-interactive use, call `create_admin(..., password="...")` directly
+    instead of driving the CLI.
     """
     username = username.strip()
     if not username:
@@ -188,7 +193,11 @@ def main(argv=None) -> int:
     code_sub.add_parser("show", help="print the current signup code")
     code_sub.add_parser("rotate", help="generate and print a new signup code")
 
-    admin_parser = sub.add_parser("create-admin", help="create an admin account")
+    admin_parser = sub.add_parser(
+        "create-admin",
+        help="create an admin account (prompts on the console; for scripts call "
+        "create_admin(..., password=...) directly — piped stdin hangs getpass)",
+    )
     admin_parser.add_argument("username")
     admin_parser.add_argument(
         "display_name", nargs="?", default=None, help="defaults to the username"

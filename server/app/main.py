@@ -104,6 +104,13 @@ def create_app(db_path: str) -> FastAPI:
         body: dict | None = Body(default=None),
         conn=Depends(get_conn),
     ):
+        """Self-service driver signup; throttled per client IP.
+
+        A successful register does NOT clear the IP failure bucket (intentional,
+        per the plan: only login clears its bucket). A driver who mistypes the
+        signup code once stays counted against that IP for the rest of the
+        15-minute window — do not "fix" that as a bug.
+        """
         data = body if isinstance(body, dict) else {}
         ip = auth.client_ip(request)
 

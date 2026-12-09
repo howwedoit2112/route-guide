@@ -111,7 +111,12 @@ def token_digest(token: str) -> str:
 
 
 def create_session(conn, user_id: int) -> str:
-    """Create a session row and return the raw token (never stored as-is)."""
+    """Create a session row and return the raw token (never stored as-is).
+
+    Commits internally: `get_conn` hands every request its own connection, so a
+    caller that forgot to commit would lose the session when that connection
+    closes (`manage.print_session` relies on this too).
+    """
     token = secrets.token_urlsafe(32)
     now = utcnow()
     conn.execute(
@@ -161,6 +166,10 @@ def current_user(conn, token: str | None, now=None):
         conn.commit()
         return None
     if not row["active"]:
+        # Mirror the expired branch: a deactivated account's session is dead, so
+        # drop the row instead of leaving it for the next opportunistic prune.
+        conn.execute("DELETE FROM sessions WHERE id=?", (row["session_id"],))
+        conn.commit()
         return None
 
     if moment - created > timedelta(days=SESSION_REFRESH_DAYS):

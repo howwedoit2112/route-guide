@@ -1,19 +1,19 @@
 """Auth tests (Task 2): register gate, login, sessions, throttle, roles.
 
-Constants here must match `server/tests/conftest.py`: the `client` fixture seeds
-the signup code with `SIGNUP_CODE` and the `admin`/`driver` fixtures hash
-`ADMIN_PW`.
+The signup code and fixture password are imported from `server/tests/conftest.py`
+(the `client` fixture seeds the signup code with `TEST_SIGNUP_CODE`; the
+`admin`/`driver` fixtures hash `FIXTURE_PASSWORD`), so the literals cannot drift.
 """
 
 import hashlib
+from types import SimpleNamespace
 
 from fastapi import Depends, FastAPI
 
 from app import main as app_main
 from app.main import require_admin, require_user
+from conftest import FIXTURE_PASSWORD as ADMIN_PW, TEST_SIGNUP_CODE as SIGNUP_CODE
 
-SIGNUP_CODE = "task2-signup-code"
-ADMIN_PW = "fixture-password-123"
 NEW_PW = "brand-new-password"
 
 
@@ -82,13 +82,28 @@ def test_register_duplicate_username_409(client, admin):
     assert _login(client, admin["username"], ADMIN_PW).status_code == 200
 
 
-def test_login_success_returns_token(client, admin):
+def test_login_success_returns_token(client, admin, conn):
     r = _login(client, admin["username"], ADMIN_PW)
     assert r.status_code == 200
     body = r.json()
     assert isinstance(body["token"], str) and len(body["token"]) >= 32
     assert body["user"]["username"] == admin["username"]
     assert body["user"]["role"] == "admin"
+
+    # only the sha256 digest is persisted: the raw token appears nowhere in sessions
+    assert (
+        conn.execute(
+            "SELECT COUNT(*) FROM sessions WHERE token_sha256=?", (body["token"],)
+        ).fetchone()[0]
+        == 0
+    )
+    digest = hashlib.sha256(body["token"].encode("utf-8")).hexdigest()
+    assert (
+        conn.execute(
+            "SELECT COUNT(*) FROM sessions WHERE token_sha256=?", (digest,)
+        ).fetchone()[0]
+        == 1
+    )
 
     me = client.get("/api/me", headers={"Authorization": f"Bearer {body['token']}"})
     assert me.status_code == 200
@@ -159,6 +174,8 @@ def test_expired_session_rejected(client, admin, conn):
     def _stamp(moment):
         return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
+    now = datetime.now(timezone.utc)
+
     # tokens are stored as sha256 only, never raw
     raw = conn.execute(
         "SELECT COUNT(*) FROM sessions WHERE token_sha256=?", (admin["token"],)
@@ -172,8 +189,28 @@ def test_expired_session_rejected(client, admin, conn):
         == 1
     )
 
+    # a FRESH session is left alone: two /api/me calls must not move the expiry,
+    # otherwise the sliding window would renew on every request (unbounded
+    # lifetime). Ages here are set explicitly because timestamps store whole
+    # seconds — a just-created row refreshed inside the same second would compare
+    # equal and prove nothing. One day old is well inside the 15-day guard.
+    conn.execute(
+        "UPDATE sessions SET created_at=?, expires_at=? WHERE token_sha256=?",
+        (_stamp(now - timedelta(days=1)), _stamp(now + timedelta(days=29)), digest),
+    )
+    conn.commit()
+    row = conn.execute(
+        "SELECT created_at, expires_at FROM sessions WHERE token_sha256=?", (digest,)
+    ).fetchone()
+    fresh_created, fresh_expires = row["created_at"], row["expires_at"]
+    assert client.get("/api/me", headers=_auth(admin)).status_code == 200
+    assert client.get("/api/me", headers=_auth(admin)).status_code == 200
+    row = conn.execute(
+        "SELECT created_at, expires_at FROM sessions WHERE token_sha256=?", (digest,)
+    ).fetchone()
+    assert (row["created_at"], row["expires_at"]) == (fresh_created, fresh_expires)
+
     # a session older than 15 days slides forward to a fresh 30-day window
-    now = datetime.now(timezone.utc)
     conn.execute(
         "UPDATE sessions SET created_at=?, expires_at=? WHERE token_sha256=?",
         (_stamp(now - timedelta(days=20)), _stamp(now + timedelta(days=10)), digest),
@@ -202,7 +239,7 @@ def test_expired_session_rejected(client, admin, conn):
     )
 
 
-def test_driver_gets_403_on_admin_endpoint(client):
+def test_driver_gets_403_on_admin_endpoint(client, admin):
     assert _register(client, "relief_driver").status_code == 201
     token = _login(client, "relief_driver", NEW_PW).json()["token"]
     headers = {"Authorization": f"Bearer {token}"}
@@ -218,10 +255,59 @@ def test_driver_gets_403_on_admin_endpoint(client):
 
     assert client.post("/api/routes").status_code == 401
     assert client.post("/api/routes", headers=headers).status_code == 403
+    # ...and the gate admits the role it exists for: an admin token passes, so a
+    # "403 for everyone" mutant cannot survive on the driver 403 alone.
+    assert client.post("/api/routes", headers=_auth(admin)).status_code == 200
     # same path shape behind require_user: the driver is allowed, so the 403 above
     # is the role check, not a broken route
     assert client.post("/api/probe", headers=headers).status_code == 200
     assert client.post("/api/probe").status_code == 401
+
+
+def test_prune_and_inactive_and_ip_fallbacks(client, admin, conn):
+    from app import auth
+
+    # 1. prune-on-login: a long-expired row is dropped by the next successful login
+    stale_digest = hashlib.sha256(b"stale-session").hexdigest()
+    conn.execute(
+        "INSERT INTO sessions(user_id, token_sha256, expires_at, created_at) VALUES (?,?,?,?)",
+        (admin["id"], stale_digest, "2020-01-01T00:00:00Z", "2019-12-02T00:00:00Z"),
+    )
+    conn.commit()
+    assert _login(client, admin["username"], ADMIN_PW).status_code == 200
+    assert (
+        conn.execute(
+            "SELECT COUNT(*) FROM sessions WHERE token_sha256=?", (stale_digest,)
+        ).fetchone()[0]
+        == 0
+    )
+
+    # 2. a deactivated account loses access, cannot log back in, and its dead
+    #    session row is deleted (same as the expired branch)
+    created = _register(client, "relief_driver")
+    assert created.status_code == 201
+    driver_id = created.json()["user"]["id"]
+    driver_token = _login(client, "relief_driver", NEW_PW).json()["token"]
+    driver_digest = hashlib.sha256(driver_token.encode("utf-8")).hexdigest()
+
+    conn.execute("UPDATE users SET active=0 WHERE id=?", (driver_id,))
+    conn.commit()
+    driver_headers = {"Authorization": f"Bearer {driver_token}"}
+    assert client.get("/api/me", headers=driver_headers).status_code == 401
+    assert _login(client, "relief_driver", NEW_PW).status_code == 401
+    assert (
+        conn.execute(
+            "SELECT COUNT(*) FROM sessions WHERE token_sha256=?", (driver_digest,)
+        ).fetchone()[0]
+        == 0
+    )
+
+    # 3. client_ip falls through CF -> last X-Forwarded-For hop -> socket peer
+    def stub(headers, host="192.0.2.9"):
+        return SimpleNamespace(headers=headers, client=SimpleNamespace(host=host))
+
+    assert auth.client_ip(stub({"x-forwarded-for": "1.1.1.1, 2.2.2.2"})) == "2.2.2.2"
+    assert auth.client_ip(stub({})) == "192.0.2.9"
 
 
 def test_health_open(client):
