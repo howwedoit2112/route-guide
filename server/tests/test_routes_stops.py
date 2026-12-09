@@ -85,6 +85,43 @@ def test_driver_cannot_patch_seq(client, admin, driver):
     assert resp.status_code == 403
 
 
+def test_driver_cannot_patch_approach(client, admin, driver):
+    route = _mk_route(client, admin)
+    farm = _mk_location(client, admin, "farm", "Shuler Dairy Farms")
+    stop = _mk_stop(
+        client, admin, route["id"], farm["id"], "pickup", 1, approach="pull-in"
+    )
+
+    resp = client.patch(
+        f"/api/stops/{stop['id']}", json={"approach": "back-in"}, headers=_hdr(driver)
+    )
+    assert resp.status_code == 403
+
+
+def test_admin_can_patch_approach(client, admin, conn):
+    route = _mk_route(client, admin)
+    farm = _mk_location(client, admin, "farm", "Shuler Dairy Farms")
+    stop = _mk_stop(
+        client, admin, route["id"], farm["id"], "pickup", 1, approach="pull-in"
+    )
+
+    resp = client.patch(
+        f"/api/stops/{stop['id']}", json={"approach": "back-in"}, headers=_hdr(admin)
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["stop"]["approach"] == "back-in"
+
+    row = conn.execute(
+        "SELECT old_value, new_value, actor FROM audit_log "
+        "WHERE table_name='stops' AND row_id=? AND field='approach'",
+        (stop["id"],),
+    ).fetchone()
+    assert row is not None
+    assert row["old_value"] == "pull-in"
+    assert row["new_value"] == "back-in"
+    assert row["actor"] == "admin"
+
+
 def test_create_route_location_stop_201(client, admin):
     resp = client.post(
         "/api/routes",

@@ -375,13 +375,27 @@ def create_app(db_path: str) -> FastAPI:
         if row is None or row["deleted"]:
             return _error(404, "not_found")
 
-        allowed = ("seq", "kind", "location_id", "directions_text", "notes")
+        allowed = (
+            "seq",
+            "kind",
+            "location_id",
+            "approach",
+            "directions_text",
+            "notes",
+        )
         unknown = set(data) - set(allowed)
         if unknown:
             return _error(400, "invalid_field")
 
         # Field-level authority: drivers contribute directions/notes only.
-        structural = [field for field in ("seq", "kind", "location_id") if field in data]
+        # `approach` is structural (safety-critical: a wrong value sends a relief
+        # driver to the wrong side of a farm), so it is admin-curated and audited;
+        # the admin check runs BEFORE validation so a driver gets 403, not 400.
+        structural = [
+            field
+            for field in ("seq", "kind", "location_id", "approach")
+            if field in data
+        ]
         if structural and user["role"] != "admin":
             return _error(403, "admin only")
 
@@ -406,6 +420,13 @@ def create_app(db_path: str) -> FastAPI:
                 return _error(400, "invalid_value")
             if location_id != row["location_id"]:
                 changes["location_id"] = location_id
+        if "approach" in data:
+            # Mirrors the schema CHECK: enum or NULL, nothing else.
+            approach = data["approach"]
+            if approach is not None and approach not in APPROACHES:
+                return _error(400, "invalid_approach")
+            if approach != row["approach"]:
+                changes["approach"] = approach
         for field in ("directions_text", "notes"):
             if field in data:
                 value = data[field]
