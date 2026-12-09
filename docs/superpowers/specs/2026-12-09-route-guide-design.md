@@ -126,7 +126,7 @@ new driver needs the info is exactly when there's no signal.
   `stops`(route_id, seq, kind[pickup|delivery], location_id, directions_text, notes),
   `photos`(stop_id, uploaded_by, path, thumb_path, caption, client_uuid, created_at),
   `sessions`, `login_attempts`, `audit_log`, `meta`(signup_code). **Seed data:**
-  `D:\AISHIT\staging\route-guide\stops.csv` — route 601-13: yard (Kirkdorffer Milk
+  `seed/stops.csv` (in-repo canonical; staging copy retired 2026-12-09) — route 601-13: yard (Kirkdorffer Milk
   Transport LLC Truck Yard, New Paris IN) + 7 pickups + delivery (Foremost Farms USA -
   Greenville Dairy Campus, Greenville MI), collected live 2026-12-09 from Derek's Maps
   links (pin-drop links → coords; place links → address).
