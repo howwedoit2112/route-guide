@@ -360,7 +360,7 @@
   - **Startup caveat (honest claim):** the `.lnk` fires only at interactive logon — after a power cut at the lock screen the service (and cloudflared, whose task is also at-logon) stay down until someone logs in. `scripts/install-schtasks.ps1` creates Scheduled Task **`RouteGuide-Server`** (ONSTART, absolute log path so it works for any principal) for start-at-boot; it needs **one elevated run by Derek**: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-schtasks.ps1`. The plan does not claim boot-to-public without it.
 
 **Steps:**
-- [ ] **Step 1: Write failing tests** `server/tests/test_nas_mirror.py`:
+- [x] **Step 1: Write failing tests** `server/tests/test_nas_mirror.py`:
   ```python
   def test_mirror_writes_snapshot_and_manifest(tmp_path):   # fake target dir; mirror_now -> backup/*.db exists, last-mirror.json ok
   def test_mirror_failure_recorded_not_raised(tmp_path):    # unwritable target -> returns ok=False, no exception
@@ -368,10 +368,10 @@
   def test_health_mirror_enum(tmp_path, client):            # stale/error states surface as enum strings, no UNC path or exception text in /api/health
   def test_db_defaults_agree():                            # main's default DB path == manage's default (Task 6 carry-forward; absolute, same file)
   ```
-- [ ] **Step 2:** Run → FAIL. **Step 3:** Implement `nas_mirror.py` + wiring (incl. sentinel prerequisite + health enum). **Step 4:** Run → PASS.
-- [ ] **Step 4b (MANDATORY — controller ruling, cannot be skipped):** Align `main.py:23`/`:657`'s default DB path with `manage.py:28` (`server/data/route-guide.db`) and pin `ROUTE_GUIDE_DB` to the **absolute** path of `server/data/route-guide.db` in `route-guide.cmd`; `test_db_defaults_agree` must pass. Why unskippable: implemented verbatim, the service would serve a fresh empty DB while the CLIs write the populated one — the live 601-13 route would look gone, and the failure looks like data loss (discovered in Task 6, worked around there only by pinning the env var).
-- [ ] **Step 5:** Install service files: `route-guide.cmd`/`.vbs` + Startup `.lnk`; write `scripts/install-schtasks.ps1` (do **not** run it elevated — that is a Derek step; document it in the README).
-- [ ] **Step 6: Verify (Review Focus #5):** launch via .vbs → `curl http://127.0.0.1:9125/api/health` 200 with mirror enum present; `taskkill` the python child → loop revives within ~10 s (health 200 again); trigger `POST /api/backup` → **read back** `\\192.168.50.28\AI\route-guide\backup\` listing on disk (don't trust the log). If `install-schtasks.ps1` exists, verify `schtasks /Query /TN RouteGuide-Server` reports it (created-by-Derek step); document the reboot-without-logon caveat in the README rather than claiming it works. **Step 7: Commit** — `feat: windows service loop + NAS mirror`
+- [x] **Step 2:** Run → FAIL. **Step 3:** Implement `nas_mirror.py` + wiring (incl. sentinel prerequisite + health enum). **Step 4:** Run → PASS.
+- [x] **Step 4b (MANDATORY — controller ruling, cannot be skipped):** Align `main.py:23`/`:657`'s default DB path with `manage.py:28` (`server/data/route-guide.db`) and pin `ROUTE_GUIDE_DB` to the **absolute** path of `server/data/route-guide.db` in `route-guide.cmd`; `test_db_defaults_agree` must pass. Why unskippable: implemented verbatim, the service would serve a fresh empty DB while the CLIs write the populated one — the live 601-13 route would look gone, and the failure looks like data loss (discovered in Task 6, worked around there only by pinning the env var).
+- [x] **Step 5:** Install service files: `route-guide.cmd`/`.vbs` + Startup `.lnk`; write `scripts/install-schtasks.ps1` (do **not** run it elevated — that is a Derek step; document it in the README).
+- [x] **Step 6: Verify (Review Focus #5):** launch via .vbs → `curl http://127.0.0.1:9125/api/health` 200 with mirror enum present; `taskkill` the python child → loop revives within ~10 s (health 200 again); trigger `POST /api/backup` → **read back** `\\192.168.50.28\AI\route-guide\backup\` listing on disk (don't trust the log). If `install-schtasks.ps1` exists, verify `schtasks /Query /TN RouteGuide-Server` reports it (created-by-Derek step); document the reboot-without-logon caveat in the README rather than claiming it works. **Step 7: Commit** — `feat: windows service loop + NAS mirror`
 
 ---
 
