@@ -39,11 +39,45 @@ const readPublic = (urlPath) => readFileSync(path.join(PUBLIC, urlPath.replace(/
 
 // ---------------------------------------------------------------- helpers ---
 
+/**
+ * Quoted entries of a list body — single, double OR backtick (a parser that
+ * only read one quote form would silently shorten the list and VOID both
+ * two-way diffs, so the form must not matter).
+ */
+function parseStringList(body) {
+  const entries = [...body.matchAll(/(['"`])([^'"`]*)\1/g)].map((match) => match[2]);
+  // Anti-vacuity: nothing may hide between the literals and the commas. A
+  // stray token, an unbalanced quote or a comment fails HERE instead of
+  // shrinking the parsed list behind the diff's back.
+  const residue = body.replace(/(['"`])[^'"`]*\1/g, '').replace(/[,\s]/g, '');
+  assert.equal(
+    residue,
+    '',
+    `unparsed characters in the PRECACHE body: ${JSON.stringify(residue.slice(0, 40))}`,
+  );
+  return entries;
+}
+
 /** The precache list, parsed from sw.js source (never from prose). */
 function precacheList() {
   const match = sw.match(/const PRECACHE\s*=\s*\[([\s\S]*?)\];/);
   assert.ok(match, 'sw.js must declare `const PRECACHE = [ … ];`');
-  return [...match[1].matchAll(/'([^']+)'/g)].map((entry) => entry[1]);
+  return parseStringList(match[1]);
+}
+
+/** PRECACHE as the ENGINE evaluates it — an authority the regex cannot share. */
+function declaredPrecache() {
+  const context = vm.createContext({
+    self: { location: { origin: 'http://x' }, addEventListener: () => {}, clients: {} },
+    caches: {},
+    fetch: () => {},
+    Response,
+    URL,
+  });
+  vm.runInContext(sw, context);
+  const value = vm.runInContext('PRECACHE', context);
+  assert.ok(Array.isArray(value), 'sw.js must evaluate PRECACHE to an array');
+  return Array.from(value); // cross-realm copy: strings, so the values are shared
 }
 
 /** Same-origin asset references in the shell (href/src="/…"). */
@@ -95,6 +129,24 @@ test('sw.js parses as a classic script (`node --check`; import-free by design, M
   );
   assert.doesNotMatch(sw, /^\s*(?:import|export)\s/m, 'sw.js must stay import/export-free (M10)');
   assert.doesNotMatch(sw, /self\.skipWaiting\(/, 'the worker must never force activation (conservative)');
+});
+
+test('the precache parser ignores quote form and agrees with the engine\'s own PRECACHE', () => {
+  // 1. Form-independence, stated directly: all three forms parse the same way.
+  assert.deepEqual(
+    parseStringList(`\n  '/a',\n  "/b",\n  \`/c\`,\n`),
+    ['/a', '/b', '/c'],
+    'a double- or backtick-quoted entry must parse exactly like a single-quoted one',
+  );
+
+  // 2. The real file: the regex parse must equal PRECACHE as the engine reads
+  //    it. A silent miss (an unparsed entry) makes the lists differ, so it can
+  //    never quietly void the two-way diffs below.
+  const parsed = precacheList();
+  const declared = declaredPrecache();
+  assert.deepEqual(parsed, declared, 'the regex parse disagrees with PRECACHE — either a missed entry or a stray literal');
+  assert.ok(parsed.length >= 15, `expected the shell list, parsed ${parsed.length} entries`);
+  assert.equal(new Set(parsed).size, parsed.length, 'a duplicate entry would cost the data budget for nothing');
 });
 
 // --------------------------------------------------------- two-way diff -----
@@ -155,10 +207,12 @@ test('/api/* is always bypassed — read from the fetch handler source, not from
   assert.ok(bypassAt >= 0 && cacheAt > bypassAt, 'the bypass must precede respondWith');
 });
 
-async function harness() {
+async function harness({ fetchImpl } = {}) {
   const handlers = {};
   const cacheStore = new Map();
   const calls = { fetched: [], put: [], deleted: [], added: [], opened: [], claimed: 0, skipWaiting: 0 };
+
+  const serve = fetchImpl ?? (async (url) => ({ ok: true, clone() { return this; }, body: `network:${url}` }));
 
   const cacheApi = {
     open: async (name) => {
@@ -183,7 +237,7 @@ async function harness() {
     caches: cacheApi,
     fetch: async (url) => {
       calls.fetched.push(url);
-      return { ok: true, clone() { return this; }, body: `network:${url}` };
+      return serve(url);
     },
     Response,
     URL,
@@ -244,6 +298,43 @@ test('the shell is cache-first from the VERSIONED cache; other origins/files are
     const response = await h.dispatchFetch(request);
     assert.equal(response, null, `${request.method} ${request.url} is network-only`);
   }
+});
+
+test('an uncached shell file the network cannot deliver answers an honest 503 "offline" — never a fabricated page', async () => {
+  const h = await harness({ fetchImpl: () => { throw new TypeError('Failed to fetch'); } });
+
+  const response = await h.dispatchFetch({ method: 'GET', url: 'http://127.0.0.1:9125/app.js' });
+  assert.ok(response, 'the handler must still answerWith a response when the radio is dead');
+
+  // sw.js's actual fallback shape: status 503, text/plain, body exactly 'offline'.
+  assert.equal(response.status, 503, 'an unreachable, uncached shell file is an honest 503 — not a 200 pretending to be the app');
+  assert.equal(response.ok, false);
+  assert.match(String(response.headers.get('content-type')), /^text\/plain\b/i, 'the fallback is text, not HTML dressed up as the shell');
+  const body = await response.text();
+  assert.equal(body, 'offline', `sw.js answers exactly "offline" (got ${JSON.stringify(body)})`);
+  assert.doesNotMatch(body, /<[a-z!/]/i, 'a fabricated page (HTML markup) must never stand in for the app');
+
+  // And the failure is not laundered into the cache.
+  assert.equal(h.cacheStore.has('/app.js'), false, 'a failed fetch must never be stored as if it were the file');
+  assert.deepEqual(h.calls.put, [], 'nothing is cached on the 503 path');
+  assert.deepEqual(h.calls.fetched, ['/app.js'], 'one attempt — no retry loop inside the worker');
+});
+
+test('a non-ok network answer is passed through unchanged and never cached (no fabricated page, no poisoned cache)', async () => {
+  const h = await harness({
+    fetchImpl: () => new Response('upstream down', {
+      status: 503,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    }),
+  });
+
+  const response = await h.dispatchFetch({ method: 'GET', url: 'http://127.0.0.1:9125/ui.js' });
+  assert.ok(response, 'a non-ok fetch answer is still a response the browser can show');
+  assert.equal(response.status, 503, 'the upstream failure status survives — it is not rewritten to 200');
+  assert.equal(response.ok, false);
+  assert.equal(await response.text(), 'upstream down', 'the honest upstream text is shown as-is');
+  assert.equal(h.cacheStore.has('/ui.js'), false, 'a non-ok response must never enter the cache (`response.ok` gate)');
+  assert.deepEqual(h.calls.put, [], 'nothing is cached on the non-ok path');
 });
 
 test('install precaches exactly the shell list; activate prunes only older shells (and never skipWaiting)', async () => {
