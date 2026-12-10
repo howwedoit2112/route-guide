@@ -4,9 +4,10 @@ Backend for a milk-hauling route guide: driver accounts, routes/locations/stops,
 photo pipeline, offline-sync contract. FastAPI + SQLite on PC1, reachable via the
 existing Cloudflare tunnel at `https://routes.trihardgaming.com`.
 
-**Status: Tasks 1-8** — schema, auth, endpoints, maps-link resolver, photo
-pipeline, seed importer (route `601-13` loaded), the Windows service with its NAS
-mirror, and the public tunnel hostname (`https://routes.trihardgaming.com`).
+**Status: server v1 complete (Tasks 1-9)** — schema, auth, endpoints, maps-link
+resolver, photo pipeline, seed importer (route `601-13` loaded), the Windows service
+with its NAS mirror, the public tunnel hostname (`https://routes.trihardgaming.com`),
+and OSM map thumbnails.
 **The PWA does not exist yet:** this is a JSON API and nothing else — see
 [Public access](#public-access-cloudflare-tunnel) for what does and does not
 work over the tunnel today.
@@ -30,10 +31,11 @@ server/
   tests/
     conftest.py  # env setup before importing app; db_path + conn fixtures
     test_db.py, test_auth.py, test_routes_stops.py, test_resolver.py,
-    test_photos.py, test_mapthumb.py, test_importer.py, test_nas_mirror.py
+    test_photos.py, test_mapthumb.py, test_mapthumb_endpoint.py, test_importer.py,
+    test_nas_mirror.py
 scripts/
   import_seed.py # seed/stops.csv -> a running server (dry-run + commit)
-  install-schtasks.ps1  # start-at-boot task (elevated, Derek's one manual step)
+  install-schtasks.ps1  # start-at-boot task (installed 2026-12-09, elevated)
 docs/superpowers/{plans,specs}/
 seed/            # canonical seed CSV (imported by scripts/import_seed.py)
 ```
@@ -144,7 +146,7 @@ A hidden, self-supervising loop — same shape as `fuel-log.cmd`:
 | `C:\Users\Derek\bin\route-guide.cmd` | the loop: `cd` into `server/`, run uvicorn, restart on exit |
 | `C:\Users\Derek\bin\route-guide.vbs` | runs the `.cmd` with window style 0 (no console window) |
 | Startup `route-guide.lnk` | → `wscript` + the `.vbs`; starts at interactive logon |
-| `scripts/install-schtasks.ps1` | creates the start-at-boot task (not run here; see below) |
+| `scripts/install-schtasks.ps1` | created the start-at-boot task — **run 2026-12-09** (see below) |
 
 The launcher pins, absolutely, `ROUTE_GUIDE_DB` =
 `D:\AISHIT\hermesworkspace\projects\route-guide\server\data\route-guide.db` and
@@ -162,28 +164,40 @@ curl http://127.0.0.1:9125/api/health             # -> {"ok":true,"mirror":"ok",
 
 - **Stop:** kill the `cmd.exe` that runs `route-guide.cmd` (the loop's parent), then the
   python child if it lingers.
-- **Restart:** kill that same `cmd.exe` — *not* `python.exe`. Killing python alone is exactly
-  what the loop survives: it respawns the server in ~1 s.
+- **Restart:** kill that same `cmd.exe` — *not* `python.exe`. Killing python alone
+  (or just the listener PID) is exactly what the loop survives: it respawns after the
+  ~5 s throttle — measured 2026-12-09: kill listener → healthy in ~6 s.
 - Two pythons are involved (the venv shim spawns uv's `cpython-3.14`), so find the listener by
   port — `netstat -ano | findstr :9125` — never by image name. **`9120` is the fuel-log API:
   hands off.**
 
-**Start-at-boot — Derek's one manual step (elevated):**
+**Start-at-boot — installed 2026-12-09** (Derek's elevated run of
+`scripts\install-schtasks.ps1`):
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-schtasks.ps1
-schtasks /Query /TN RouteGuide-Server     # verify
 ```
 
-Creates Scheduled Task `RouteGuide-Server` (ONSTART + 30 s delay, runs as SYSTEM). Honest
-caveats, not claims:
+Scheduled Task `RouteGuide-Server`: ONSTART + 30 s delay, runs as SYSTEM,
+wscript → `route-guide.vbs` → the loop. Honest caveats, not claims:
 
-- Without that task the Startup `.lnk` fires only at **interactive logon**: after a power cut
-  at the lock screen the service stays down until someone logs in. Nothing here claims
-  boot-to-public on its own (cloudflared's task is at-logon too).
-- The task runs as SYSTEM and a `net use` mapping is per-user. If SYSTEM cannot see the share,
-  the mirror's sentinel check fails on purpose — health reports `mirror:"error"` and the log
-  says why — while the API itself keeps serving.
+- **A non-elevated `schtasks /Query /TN RouteGuide-Server` says `Access is denied`** —
+  the task exists, but its descriptor hides it from non-admin queries (it is absent
+  from plain `Get-ScheduledTask` listings too). "Access is denied" ≠ missing: a task
+  that isn't there answers `cannot find the file specified`. Full config is visible
+  from an elevated window.
+- `route-guide.cmd` carries a **port guard** (added 2026-12-09): if 9125 is already
+  LISTENING it exits instead of crash-looping — so the Startup `.lnk` firing at logon
+  never fights the boot task's instance (without it: a ~5 s "server exited" spam loop
+  for the whole session).
+- The API loop now comes up at **boot + 30 s with nobody logged in**. The public URL
+  still does not — cloudflared's task is at-logon (hardening it is phase 2).
+- The task runs as SYSTEM and a `net use` mapping is per-user. **SYSTEM has no NAS
+  credentials** (they live in Derek's user store), so after an unattended reboot the
+  mirror's sentinel fails on purpose — health reports `mirror:"error"` and the log
+  says why — while the API and the local DB keep serving. To keep the NAS copy alive
+  unattended, re-point the task at a user with share credentials ("run whether user is
+  logged on or not" in taskschd.msc) — a password decision, not a default.
 - The restart gap is ~5 s plus uvicorn boot: the loop's throttle is
   `ping -n 6 127.0.0.1 >nul` (the rig-proven form — `timeout /t 5` returns
   immediately when the hidden launcher has no console stdin, which is how the
@@ -287,11 +301,12 @@ instances fail the metrics bind but still register, and the edge reaps them slow
 Clean state = kill the `.cmd` supervisor first, then cloudflared, confirm exactly
 **one** instance, wait, retry.
 
-**Boot-to-public needs both loops.** cloudflared starts from its own at-logon task,
-so a public URL requires the connector *and* the API up: that task plus
-`RouteGuide-Server` (see [Service](#service-windows-1270019125)). The elevated
-`scripts\install-schtasks.ps1` run is still outstanding — until Derek runs it, both
-loops come back only at the next interactive logon.
+**Boot-to-public needs both loops.** The API loop now comes up at boot
+(`RouteGuide-Server`, startup +30 s, SYSTEM — see [Service](#service-windows-1270019125)),
+but cloudflared still starts from its own **at-logon** task: after a reboot the public
+URL stays down until someone logs in. Hardening the connector to start-at-boot is
+phase 2. Under SYSTEM the NAS mirror also reports `error` until the task runs as a
+user with share credentials (Service caveats).
 
 ### Throwaway driver account
 
