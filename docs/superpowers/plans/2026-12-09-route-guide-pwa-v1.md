@@ -2,351 +2,497 @@
 
 **Date:** 2026-12-09 · **Branch:** `pwa-v1` (off `main` @ `9300076`) · **Spec:** `docs/superpowers/specs/2026-12-09-route-guide-design.md`
 **Server state:** v1 complete — 9/9 tasks, 106 tests, live on PC1 :9125, public at `https://routes.trihardgaming.com`, boot task `RouteGuide-Server` installed.
+**Revision 2 (2026-12-09):** folded the full plan review (`plan-review-report.md`: 3 Critical / 7 Important / 14 Minor — ALL folded; changelog at the bottom). Environment facts verified by the reviewer: venv Python **3.14.9**, fastapi 0.166.0, starlette 1.10.0, node **v24.22.3**, Unity OpenJDK **Temurin 17.0.18**, SDK build-tools **36.0.0 only**, platforms android-34/35/36/37.0.
 
 ## Goal
 
 The driver-facing app: an offline-first PWA a milk-haul driver can install to the home
-screen, download route `601-13` once (at the yard, on Wi-Fi), and then work completely
-offline in the field — stop list in sequence, map thumbnails, approach notes, photos
-from the camera at the gate, Google Maps link-out, and notes/directions edits that
-queue and sync when signal returns. Task 8 packages the same app as a real Android
-APK (Trusted Web Activity, Google's official Bubblewrap tool) — the "actual Android
-app"; the PWA stays the single codebase so iPhone drivers are not dropped.
+screen, download everything for offline use once (at the yard, on Wi-Fi), and then work
+completely offline in the field — stop list in route order, map thumbnails, approach
+notes, photos from the camera at the gate, Google Maps link-out, and notes/directions
+edits that queue and sync when signal returns. Task 8 packages the same app as a real
+Android APK (Trusted Web Activity, Google's official Bubblewrap tool) — the "actual
+Android app"; the PWA stays the single codebase so iPhone drivers are not dropped.
 
 ## Global Constraints
 
-- **Vanilla ES modules, zero runtime dependencies.** No framework, no bundler, no
-  npm packages shipped to browsers. `node` (v24 on PC1) is for tests and packaging
-  tools only. Verified-sources rule: the only third-party build tool is Google's
-  official `@bubblewrap/cli` (Task 8); the icon generator uses Pillow (already pinned).
+- **Vanilla ES modules, zero runtime dependencies.** No framework, no bundler, no npm
+  packages shipped to browsers — and **no `pwa/package.json` anywhere**: node 24's
+  module-syntax detection handles ESM in `pwa/public/lib/*.js` without it (verified), and
+  a package.json under a served root would be publicly fetchable (M14). `node` is for
+  tests and packaging tools only. The only third-party tool is Google's official
+  `@bubblewrap/cli` (Task 8; v1.27.0, Apache-2.0 — verified source); icons use Pillow
+  (already pinned).
 - **Offline-first reads.** The UI renders exclusively from IndexedDB. The network is
   used for sync only — never to render, never to block. A dead radio must never produce
-  a spinner.
-- **Server contracts are locked and consumed as-is.** The PWA talks to the exact API
-  the server plan pinned: sync payload + tombstones (`server/tests/test_routes_stops.py`),
-  photo upload/idempotency/blob-fetch (`server/tests/test_photos.py`), map-thumb
-  endpoint (`server/tests/test_mapthumb.py`, `test_mapthumb_endpoint.py`), auth shapes
-  (`401 {"detail":"unauthorized"}` app-wide). If a contract feels wrong during
-  implementation: **stop, report, do not silently fork or work around it.**
+  a spinner (`syncBarState` in `lib/` is the tested reducer; it is a property, not a vibe).
+- **Server contracts are locked and consumed as-is** (inventory below). If a contract
+  feels wrong during implementation: **stop, report, do not silently fork or work
+  around it.**
+- **Two error envelopes exist — the UI must read both** (I5): `{"detail": …}` from
+  `HTTPException` (require_user's 401, FastAPI's 404/405) and `{"error": code}` from
+  the server's `_error` helper (409 `uuid_conflict`, 413, 415, 400, 429, and **login's**
+  `401 {"error":"invalid_credentials"}`). An error renderer that reads only one shows
+  `undefined` on a wrong password.
 - **Test strategy — pure core / thin shell.** All logic that can lose data lives in
-  pure modules (`pwa/lib/*.js`) tested with `node --test` against **recorded live
-  server fixtures** (the Task-4 recorded-URLs precedent). DOM/IndexedDB/service-worker
-  layers stay thin and are verified by the Task-7 tablet gate — a checklist executed
-  on the real Galaxy Tab with results documented. Server-touching tasks stay pytest and
-  the full server suite (106 + new) must be green after every one.
+  pure modules (`pwa/public/lib/*.js`) tested with **`node --test "pwa/tests/*.test.js"`
+  (quoted — a bare directory argument resolves as a module and FAILS on node 24, I3;
+  verified)** or `cd pwa && node --test`. DOM/IndexedDB/service-worker layers stay thin
+  and are verified by the Task-7 device gate. Server-touching tasks stay pytest and the
+  full server suite must be green after every one (Task 1: 106 + 8 = **114**; later
+  tasks state their exact count).
 - **Injectable transports.** Every network touchpoint takes an injectable fetch-like
-  function (the `fetch_tile` pattern that made the resolver and thumbnails testable) —
-  tests never leave the process.
-- **Token storage, stated plainly:** the bearer token lives in IndexedDB on the device.
-  Threat model: any script running on the origin can read it (XSS). Mitigations in v1:
-  no third-party scripts, single origin, small trusted fleet, HTTPS via tunnel. CSP
-  headers and a token-refresh flow are backlog, not v1.
+  function (the `fetch_tile` pattern) — tests never leave the process.
+- **Token + XSS threat model (security review #6 — v1, not backlog):** the bearer token
+  lives in IndexedDB; any script on the origin can read it. Two cheap controls are
+  therefore mandatory in v1: **(a) render ALL server-supplied text with `textContent`
+  — never `innerHTML`** (driver-writable `notes`/`directions_text` are the exfil path:
+  one `<img onerror=…>` typed into a note would steal every device's token on next sync,
+  and the service worker makes it persistent) — enforced by the grep test
+  `pwa/tests/no-innerhtml.test.js`; **(b) `Content-Security-Policy: default-src 'self'`
+  on the static mount only** (Task 1; `/docs` stays exempt so Swagger loads).
+- **Storage persistence is a feature, not a polish item** (I6.3): call
+  `navigator.storage.persist()` during login; surface `persisted ? "saved on device" :
+  "may be cleared"` in the sync bar; `navigator.storage.estimate()` pre-check before a
+  download; handle `QuotaExceededError` with a real message instead of a half-downloaded
+  route that renders as a blank list at a farm gate.
+- **Blob URL lifecycle** (#6): one object URL per photo id, created on render, revoked
+  on screen change **and** on tombstone removal — via `lib/urls.js`
+  (`revocableUrls(prevIds, nextIds)`), never a per-render `createObjectURL` that pins
+  blobs in memory for a whole shift.
 - **Never fabricate offline.** Missing coords → the server-rendered placeholder card
-  (already handled server-side). Missing photos → empty states. The client never
-  invents addresses, coords, or map data.
+  (the API returns a 200 image for NULL-coord locations — the client just displays it;
+  it does NOT render placeholder logic itself, M13). Missing photos → empty states.
+  The client never invents addresses, coords, or map data.
 - **Honest docs.** Every README claim about what works offline is verified on a device
-  before it is written (Task 7 gate precedes Task 9).
-- **UI floor for the job:** ≥44 px touch targets, high-contrast text, works one-handed
-  with a glove on. Functional v1 styling, not a design project.
+  against the HTTPS origin before it is written (Task 7 gate precedes Task 9).
+- **UI floor for the job:** ≥44 px touch targets, high contrast, one-handed with a
+  glove, and a **logout** affordance (M8: the token otherwise lives 30 days in IDB on a
+  shared tablet). Functional v1 styling, not a design project.
 
-## Server Contract Inventory (consume, don't reinvent)
+## Server Contract Inventory (verified against the locked tests — consume, don't reinvent)
 
-| need | contract (locked by) |
+`GET /api/sync` (Bearer) returns **exactly five keys**: `{"me","routes","locations","stops","photos"}` —
+**there is NO `deleted` array** (`test_routes_stops.py:539`). Tombstones are **rows that stay in
+the snapshot forever with `deleted: 1`** (in-band int flag — **not a boolean**, M4; `test_sync_includes_tombstones`).
+
+| element | exact field set | locked by |
+|---|---|---|
+| `me` | `id, username, display_name, role` | `test_sync_includes_me_with_current_role` |
+| `routes[i]` | `id, code, name, created_at` | `logic.sync_payload` |
+| `locations[i]` | `id, kind, name, address, lat, lon, maps_link, coords_source, created_at, updated_at` | `LOCK_LOC` (`test_routes_stops.py:451`) |
+| `stops[i]` | `id, route_id, seq, kind, location_id, approach, directions_text, notes, updated_at, deleted` | `LOCK_SYNC_STOP` (:476) |
+| `photos[i]` | `id, stop_id, uploaded_by, thumb_path, caption, client_uuid, created_at, deleted` | `LOCK_SYNC_PHOTO` (:488) — **no `updated_at`, no `path`** |
+
+| need | contract |
 |---|---|
-| register / login | `POST /api/register` (signup code), `POST /api/login` → `token`; exact fields per `server/tests/test_auth.py` |
-| full bundle | `GET /api/sync` (Bearer) → keys `routes, locations, stops, photos, deleted, me` — **exact locked field sets in `test_routes_stops.py`; tombstones in `deleted` with `updated_at`** |
+| register / login | `POST /api/register` (signup code), `POST /api/login` → `{token}`; login failure is `401 {"error":"invalid_credentials"}` (the `_error` envelope!) |
 | map thumbnail | `GET /api/locations/{location_id}/map-thumb` → `image/jpeg`, `Cache-Control: private, max-age=604800`; `404 {"error":"not_found"}`, `502 {"error":"tile_fetch_failed"}` (`test_mapthumb_endpoint.py`) |
-| photo upload | `POST /api/stops/{stop_id}/photos` multipart (`file`, `caption?`, `client_uuid`) → `201`; uuid replay `409` on mismatch (`test_photos.py`, incl. `test_uuid_replay_other_stop_409`) |
-| photo reads | photo file/thumb GETs, Bearer required, **fetch→blob: — never token-in-query** (`test_photo_get_requires_bearer`, serving contract in `test_photos.py`) |
-| field edits | `PATCH /api/stops/{id}` with `directions_text` / `notes` — contributor-audited, driver-allowed; every other key is admin-only → `400 invalid_field` (`test_routes_stops.py` authority matrix) |
-| liveness | `GET /api/health` (no auth) → `{ok, mirror, mirror_age_s}` — sync bar shows "server ok" only; the mirror enum is server-side information |
+| photo upload | `POST /api/stops/{stop_id}/photos` multipart (`file`, `caption?`, `client_uuid`) → **201**. **Replay semantics (I1, verified):** same stop + same uploader + same `client_uuid` → **201 again** (existing row, same `id`, no new files — a replay's caption is IGNORED); same uuid on a **different stop or uploader** → **409 `{"error":"uuid_conflict"}`**; replay whose original was soft-deleted → **201 with a NEW `id`** (partial unique index `WHERE deleted=0`). Upload against a deleted stop → `404 {"error":"not_found"}` (`main.py:632–636`) |
+| photo reads | photo file/thumb GETs, Bearer required, **fetch→blob: — never token-in-query** (`test_photo_get_requires_bearer`) |
+| field edits | `PATCH /api/stops/{id}` (`directions_text`/`notes`, driver-allowed, contributor-audited) → **200 `{"stop": {…9 keys…}}` — the PATCH response has NO `deleted` key and is a THIRD stop shape** (M3: `/full` = 10 keys incl. `photos`+`location`; `/sync` = 10 keys incl. `deleted`; PATCH = 9 keys). **Never merge a PATCH response as if it were a sync row** — take its `updated_at`, then re-pull. Non-driver fields → 403; bad values → `400 {"error":"invalid_field"\|"invalid_value"\|"invalid_approach"}`; unknown id → `404 {"error":"not_found"}` |
+| ordering | **`/api/sync` is `ORDER BY id` — NOT route order** (I2). Route order lives only in `route_full`'s `STOP_ORDER_SQL` (`CASE kind WHEN 'yard' THEN 0 WHEN 'delivery' THEN 2 ELSE 1 END, seq ASC, id ASC`), and the seed has **two `seq=0` rows** (yard + delivery) — a naive `sort((a,b)=>a.seq-b.seq)` puts the **delivery plant first** and the whole round reads backwards. The client re-derives order via `lib/order.js` (Task 3) |
+| never merge from `/full` | `logic.route_full` **excludes** deleted stops/photos (`WHERE s.deleted = 0`) — merging from it can never see a tombstone (#1 rule 5) |
+| liveness | `GET /api/health` (no auth) → `{ok, mirror, mirror_age_s}` — sync bar shows "server ok" only |
+| 405 trap | every unknown **non-GET** path answers `405 {"detail":"Method Not Allowed"}` once the static mount exists (I5.3, probed) — a stale client endpoint looks like "wrong verb" forever; `queue.js` treats 405 on a known path as terminal ("client too old") |
 
-Exact paths for photo GETs and any field not listed here: read `server/app/main.py` —
-it is the contract; the table above points at the tests that lock it.
+Exact photo GET paths and anything else not listed: read `server/app/main.py` — it is the contract.
 
 ## Architecture
 
 ```
 pwa/
-  index.html            # app shell (Task 1 placeholder → Task 2 real)
-  app.js                # bootstrap: auth state, screens, sync bar
-  lib/                  # PURE modules — node:test territory
-    sync-merge.js       # mergeBundle(local, serverPayload, pendingEdits)
-    queue.js            # upload/edit queue model, backoff, quarantine
-    resize.js           # chooseResize(w, h, maxEdge) — pure decision
-  idb.js                # thin IndexedDB wrapper (stores: meta, bundle, blobs, queue)
-  ui.js                 # screens + rendering (thin, tablet-verified)
-  sw.js                 # service worker: shell precache, versioned
-  manifest.webmanifest  # installability
-  icons/                # generated by tools/make_icons.py (committed PNGs)
-  tools/make_icons.py   # Pillow icon generator
-  tests/                # node:test *.test.js + fixtures/ (recorded live payloads)
-  dist/                 # TWA output + APK (gitignored)
-  keystore/             # TWA signing keystore (gitignored; NAS-backed)
-  .well-known/assetlinks.json   # TWA digital asset links (committed; served by Task 1's mount)
-  docs/tablet-checklist.md      # Task 7 gate
+  public/               # THE SERVED ROOT — shipping files only (C1: leaks structurally impossible)
+    index.html            # app shell (Task 1 placeholder → Task 2 real)
+    app.js                # bootstrap: auth state, screens, sync bar, persist() call
+    ui.js                 # screens + rendering (thin; textContent only)
+    idb.js                # THIN: open/upgrade + get/put/delete + transact(ops) + DB_VERSION/store constants (#4)
+    photos.js             # capture + upload transport (thin; logic in lib/)
+    styles.css
+    lib/                  # PURE modules — node:test territory
+      sync-merge.js       # mergeBundle -> OPERATION LIST {put, del, delBlobs, conflicts} (I4)
+      queue.js            # classifyResult + backoff + sanitizeQueue (I1/C3/#7)
+      order.js            # orderStops — STOP_ORDER_SQL rule (I2)
+      resize.js           # chooseResize(w, h, maxEdge=2048)
+      plan.js             # planDownloads(bundle, haveBlobIds) -> urls[]; 502 thumb = skip, non-fatal (I4)
+      syncbar.js          # syncBarState(prev, event) reducer (I4)
+      urls.js             # revocableUrls(prevIds, nextIds) (I4/#6)
+    sw.js                 # service worker: versioned shell precache (no imports — M10)
+    manifest.webmanifest
+    icons/                # generated by tools/make_icons.py (committed PNGs)
+    .well-known/assetlinks.json   # TWA (Task 1 placeholder → Task 8 real; serving verified by probe)
+  tools/make_icons.py     # NOT served
+  tests/                  # node:test *.test.js + fixtures/ + no-innerhtml.test.js — NOT served
+  twa/twa-manifest.json   # committed rebuild input (I7; keystore path/alias ONLY, passwords via env)
+  keystore/               # gitignored; NAS-backed; NEVER under the served root
+  dist/                   # gitignored (TWA project + APK)
+  docs/device-checklist.md
 ```
 
-**Serving:** the FastAPI app mounts `pwa/` at `/` (Task 1) — same origin as the API:
-no CORS, service-worker scope covers everything, the existing tunnel hostname just
-works. Mount is added **after** all API routes so explicit routes win by insertion
-order; tests pin both directions.
+**Serving (Task 1):** the FastAPI app mounts **`pwa/public`** at `/` — same origin as the
+API: no CORS, SW scope covers everything, the existing tunnel hostname just works.
+Implementation pins (I5, all probed): absolute path `Path(__file__).parents[2] / "pwa" / "public"`
+(the launcher's cwd is `server/` — a relative directory resolves to `server/pwa` and raises);
+`ROUTE_GUIDE_PWA` env override mirroring `ROUTE_GUIDE_PHOTOS`; **mount only if the directory
+exists** (a missing dir with `check_dir=True` raises `RuntimeError` AT IMPORT and kills the
+whole pytest suite, which imports `app.main` at module scope — warn + skip instead);
+mount added **after** all API routes (insertion-order precedence verified real: API routes and
+`/docs`+`/openapi.json` win); `html=True` (no SPA fallback — v1 has no history-API routes);
+`.webmanifest` MIME is already `application/manifest+json` natively on Python 3.14.9 (M1 — the
+`mimetypes.add_type` call stays as harmless insurance, not load-bearing); dot-directories ARE
+served (`.well-known/` verified 200); CSP `default-src 'self'` on mount-served responses only.
 
-**Data flow:** login → "Download route" → `GET /api/sync` + every photo file + every
-map-thumb (Bearer, fetch→blob:) → IndexedDB → fully offline browsing. "Sync now" (or
-auto on `online`) → pull → merge (pending local edits win per field until pushed) →
-push queue → refresh. Photos and edits captured offline queue in IndexedDB and
-survive app restarts.
+**Data flow:** login (+ `persist()`) → "Download for offline" (the label, not "Download route
+601-13" — `/api/sync` is a GLOBAL snapshot with no route filter, M7; the client filters by
+`route_id`; v1 has one route and no route picker) → sync + planned photo/thumb fetches
+(`planDownloads`: skip already-stored blobs, **a 502 `tile_fetch_failed` thumb is skipped
+non-fatally** — one bad tile must not abort a route download) → IndexedDB → fully offline
+browsing. "Sync now" / auto-on-online → pull → merge (op list) → push queue → refresh.
+Queued work survives app restarts.
 
 ## Tasks
 
-### Task 1: Server serves the PWA (static mount)
+### Task 1: Server serves the PWA (public-root mount)
 
-**Files:** Modify `server/app/main.py`; create `pwa/index.html` (placeholder),
-`pwa/manifest.webmanifest` (valid minimal); modify `README.md` (the "GET / answers
-404" claim becomes a staged-honesty claim until Task 5).
+**Files:** Modify `server/app/main.py`, `.gitignore` (add `pwa/dist/` + `pwa/keystore/` NOW —
+M5: Tasks 4–7 must not be able to commit build output), `README.md` (staged claim).
+Create `pwa/public/index.html` (placeholder), `pwa/public/manifest.webmanifest` (valid minimal),
+`pwa/public/.well-known/assetlinks.json` (placeholder — Task 8 replaces contents).
 
-**Interfaces:** consumes: Starlette `StaticFiles`, `mimetypes`. Produces:
-`create_app()` mounts `pwa/` at `/` with `html=True`; `.webmanifest` registered as
-`application/manifest+json`.
+**Interfaces:** consumes: Starlette `StaticFiles`. Produces: `create_app()` mounts
+`pwa/public` at `/` per the Serving pins above; CSP header on mount-served paths only.
 
-- [ ] **Step 1: Failing tests** (`server/tests/test_pwa_serving.py`):
+- [ ] **Step 1: Failing tests** (`server/tests/test_pwa_serving.py` — **8 tests; suite gate 106+8=114**):
   ```python
-  def test_root_serves_index_html():            # GET / -> 200 text/html (placeholder until Task 5)
-  def test_manifest_mime_registered():          # GET /manifest.webmanifest -> application/manifest+json
-  def test_api_routes_win_over_mount():         # GET /api/health -> 200; /api/nope -> 404 JSON envelope
-  def test_mapthumb_still_served():             # with a minted user: /api/locations/<id>/map-thumb -> 200 image/jpeg
-  def test_missing_asset_404():                 # GET /nope.js -> 404
-  def test_wellknown_dir_served():              # a committed pwa/.well-known/assetlinks.json -> 200 application/json
+  def test_root_serves_index_html():        # 200 + text/html — NOT the placeholder copy (M2: Task 2 replaces it)
+  def test_manifest_mime_registered():      # 200 application/manifest+json (native on 3.14.9 — M1)
+  def test_api_routes_win_over_mount():     # GET /api/health 200; GET /api/nope -> 404 {"detail":"Not Found"} + application/json (M2); POST /api/nope -> 405 (I5.3)
+  def test_mapthumb_still_served():         # minted user -> /api/locations/<id>/map-thumb -> 200 image/jpeg
+  def test_missing_asset_404():             # GET /nope.js -> 404
+  def test_wellknown_dir_served():          # /.well-known/assetlinks.json -> 200 application/json
+  def test_repo_tree_not_served():          # GET /tests/fixtures/x.json, /tools/make_icons.py, /dist/x.apk, /keystore/x -> ALL 404 (C1)
+  def test_csp_header_on_static_only():     # GET / carries CSP default-src 'self'; GET /docs does NOT (Swagger exempt)
   ```
 - [ ] **Step 2:** Run → FAIL (no mount).
-- [ ] **Step 3:** Implement: `mimetypes.add_type("application/manifest+json", ".webmanifest")`
-  before the mount; `app.mount("/", StaticFiles(directory=<repo>/pwa, html=True))`
-  **after** every route registration in `create_app()`; placeholder `index.html`
-  ("Route Guide — UI lands with the PWA build") + minimal valid manifest; commit the
-  `.well-known/` directory with a placeholder `assetlinks.json` so Task 1's test is
-  real (Task 8 replaces its contents).
-- [ ] **Step 4:** Run → PASS. Full server suite green (106 + 6).
-- [ ] **Step 5:** README: replace the `GET /` 404 bullet with the staged claim.
-- [ ] **Step 6: Commit** — `feat: serve the PWA shell from the API origin (static mount)`
+- [ ] **Step 3:** Implement per the Serving pins (absolute path + env override + exists-guard +
+  CSP middleware scoped to mount-served paths). Placeholder `index.html` + minimal valid manifest
+  + placeholder `.well-known/assetlinks.json`. `.gitignore` entries.
+- [ ] **Step 4:** Run → PASS. Full suite **114 green**. Also verify: suite imports fine with the
+  `pwa/public` dir temporarily absent (exists-guard, I5.1 — scratch check, never committed broken).
+- [ ] **Step 5:** README: replace the "`GET /` answers 404" bullet with the staged-honesty claim
+  ("serves a placeholder until the PWA UI lands — Task 5").
+- [ ] **Step 6: Commit** — `feat: serve PWA public root from API origin (mount, CSP, leak tests)`
 
 ### Task 2: App shell, manifest, icons
 
-**Files:** Create `pwa/index.html` (real shell), `pwa/manifest.webmanifest` (full),
-`pwa/icons/*`, `pwa/tools/make_icons.py`, `pwa/tests/icons.test.js`.
+**Files:** `pwa/public/index.html` (real shell), `pwa/public/manifest.webmanifest` (full),
+`pwa/public/icons/*`, `pwa/tools/make_icons.py`, `pwa/tests/icons.test.js`, `pwa/tests/shell.test.js`.
 
-**Interfaces:** Produces: installable manifest (standalone, start_url `/`, 192/512 +
-maskable icons); `make_icons.py` regenerates the PNGs (Pillow, server venv).
+**Interfaces:** installable manifest (standalone, `start_url: "/"`, 192/512 + maskable +
+apple-touch icons); `make_icons.py` regenerates the PNGs (Pillow, server venv).
 
-- [ ] **Step 1:** `tools/make_icons.py` — Pillow-drawn route icon (simple, high-contrast:
-  rounded square, route line + pin motif); emits `icon-192.png`, `icon-512.png`,
-  `icon-maskable-512.png` (safe-zone padding), `apple-touch-icon-180.png`. Commit the
-  script AND the PNGs (assets, small).
-- [ ] **Step 2: Failing test** `pwa/tests/icons.test.js` (node:test): PNG IHDR width/height
-  == 192/512/512/180 (parse bytes 16–24 big-endian — ~10 lines, no deps); maskable PNG
-  exists; manifest lists every emitted icon with correct `sizes` + `purpose`.
-- [ ] **Step 3:** Run → FAIL, then implement shell + manifest: viewport/theme-color
-  metas, `display: "standalone"`, `name: "Route Guide"`, `short_name: "Routes"`,
-  `orientation: "portrait"`, `start_url: "/"`, icons array, theme/background colors.
-- [ ] **Step 4:** Run → PASS (`node --test pwa/tests/`). Installability verified in the
-  Task-7 gate (Chrome "installable" audit on the tablet).
-- [ ] **Step 5: Commit** — `feat: PWA app shell, manifest, generated icons`
+- [ ] **Step 1:** `tools/make_icons.py` — Pillow route icon (high-contrast: rounded square, route
+  line + pin motif); emits `icon-192.png`, `icon-512.png`, `icon-maskable-512.png` (safe-zone
+  padding), `apple-touch-icon-180.png`. Commit script AND PNGs.
+- [ ] **Step 2: Failing tests** (`node --test "pwa/tests/*.test.js"`): `icons.test.js` — PNG IHDR
+  dimensions == 192/512/512/180 (bytes 16–24 big-endian, no deps); manifest lists every emitted
+  icon with correct `sizes`+`purpose`. `shell.test.js` (M11) — **every manifest icon AND the
+  `<link rel="apple-touch-icon" href="/icons/apple-touch-icon-180.png">` + `theme-color` meta are
+  referenced in `index.html`** (an unreferenced generated icon is an unused generated icon).
+- [ ] **Step 3:** Run → FAIL, implement shell + manifest: viewport/theme-color metas,
+  `display: "standalone"`, `name: "Route Guide"`, `short_name: "Routes"`, `orientation:
+  "portrait"`, icons array.
+- [ ] **Step 4:** Run → PASS. Installability verified at the Task-7 gate (Chrome install audit on
+  the HTTPS origin).
+- [ ] **Step 5: Commit** — `feat: PWA app shell, manifest, generated icons (all referenced)`
 
-### Task 3: Storage + sync engine (pure core)
+### Task 3: Storage + sync engine (pure core) — the data-integrity task
 
-**Files:** Create `pwa/lib/sync-merge.js`, `pwa/lib/queue.js`, `pwa/idb.js`,
-`pwa/tests/sync-merge.test.js`, `pwa/tests/queue.test.js`, `pwa/tests/fixtures/`
-(recorded live payloads), `pwa/tests/record_fixtures.py` (the recorder — admin token
-via `manage.py print-session`, piped, never printed; redaction checked in).
+**Files:** `pwa/public/lib/sync-merge.js`, `queue.js`, `order.js`, `plan.js`, `syncbar.js`,
+`urls.js`, `pwa/public/idb.js`, `pwa/tests/sync-merge.test.js`, `queue.test.js`, `order.test.js`,
+`plan.test.js`, `pwa/tests/fixtures/` (recorded live payload + hand-built tombstone variants),
+`pwa/tests/record_fixtures.py`, `pwa/tests/no-innerhtml.test.js`.
 
 **Interfaces:**
-- `mergeBundle(local, serverPayload, pendingEdits) -> {bundle, conflicts}` — PURE.
-  Rules: ids present in `serverPayload.deleted` (tombstones) are removed locally;
-  otherwise upsert by id; **a field with a pending local edit wins over the server
-  value until that edit is pushed** (documented last-write-wins per field; the
-  conflict list names entities where a pending edit exists and the server row also
-  moved); `me` block replaced verbatim.
-- `queue.js` — PURE: `addPhoto(item)`, `addEdit(item)`, `nextAttemptAt(attempts)`
-  (backoff schedule), `markSuccess(id)`, `quarantine(id, reason)`; 409-with-matching-uuid
-  → `markSuccess` (idempotent replay, per `test_photos.py` semantics); 409 mismatch →
-  quarantine + user-visible reason.
-- `idb.js` — THIN wrapper only (open/upgrade, get/put/delete over stores
-  `meta`, `bundle`, `blobs`, `queue`); no logic lives here (that is the test boundary).
+- `mergeBundle(local, serverPayload, pendingEdits) -> {put: [...], del: [...], delBlobs: [...], conflicts: [...]}`
+  — **PURE, returns an OPERATION LIST (I4)**; `idb.js` executes ops in one transaction and nothing
+  else, so "tombstoned photo also drops its blob" is a node test. Merge rules (**verbatim from
+  the review's Focus answer #1 — these are the contract**):
+  1. **stops** — key by `id`. `deleted === 1` (INT, M4) → remove locally **and drop its thumb
+     blob**; also remove any local stop id absent from the payload. `updated_at` is server-generated,
+     second-resolution, and **bumped by the delete** (`main.py:588`) — it may order a stop write vs a
+     stop delete, but **never use it for "server newer → overwrite"** (a same-second tie silently
+     skips a real change). The payload is a FULL SNAPSHOT: take the server row verbatim, apply pending
+     edits on top **of rows that still exist**; use `updated_at` only to populate the conflict list.
+  2. **photos** — key by `id` when present, **by `client_uuid` for optimistic local rows** (an offline
+     photo has no server id; keying only by `id` duplicates every photo after its first sync).
+     `deleted === 1` → remove + drop the full blob AND the thumb blob. **Photos have no
+     `updated_at`** — a photo tombstone is absolute; no timestamp comparison exists or is needed.
+  3. **locations / routes** — upsert only. No `deleted` field, no delete endpoints; **never remove
+     them** (a stale location is harmless; a vanished one breaks every stop referencing it).
+  4. **`me`** — replace verbatim (role changes drive the UI).
+  5. **Never merge from `/api/routes/{code}/full`** — it excludes deleted rows; tombstones invisible.
+- **PRECEDENCE (C3, stated once, here):** `tombstone (existence) > pending edit (field value) >
+  server row`. A pending edit or queued photo whose target row is tombstoned is **dropped with a
+  user-visible reason** ("this stop was removed") — never retried. Without this rule, a two-driver
+  sequence (A edits offline → server deletes the stop → A syncs) resurrects the stop and PATCHes a
+  404 forever, or routes a relief driver to a farm the dispatcher removed.
+- `queue.js` — PURE: `classifyResult(status, body) -> 'success' | 'retry' | 'terminal' | 'session'`
+  implementing the **full status→action table (I1/#2, verified)**:
 
-- [ ] **Step 1:** Record fixtures: run `record_fixtures.py` against the LIVE server
-  (prod DB, admin token) → `fixtures/sync-601-13.json` (the real bundle: 1 route, 9
-  locations, 9 stops, photos empty today, tombstones empty), plus one recorded
-  map-thumb response header set. Commit fixtures (no tokens inside — verify).
-- [ ] **Step 2: Failing tests** (`node --test pwa/tests/sync-merge.test.js`,
-  `queue.test.js`): tombstone removal; updated_at upsert; pending-edit-wins + conflict
-  listing; queue drain/success/quarantine; backoff monotonic; 409-matching-uuid →
-  success; 409-mismatch → quarantine. Merge tests run against the RECORDED fixture
-  (real payload shape, not a hand-made one).
-- [ ] **Step 3:** Run → FAIL, implement the three modules, Run → PASS.
-- [ ] **Step 4: Commit** — `feat: pure sync-merge + queue core with recorded live fixtures`
+  | result | action |
+  |---|---|
+  | 201 (new **or replay** — a matching-uuid replay IS a 201, never a 409) | `markSuccess`; adopt returned `photo.id` + `caption`; reconcile the optimistic row by `client_uuid` |
+  | 409 `uuid_conflict` (cross-stop/uploader — the ONLY 409 that exists) | **quarantine** + "photo belongs to another stop"; **never success** (marking it success silently discards a photo) |
+  | 401 `{"detail":"unauthorized"}` | **pause the ENTIRE queue** + re-login prompt + resume on success — NOT per-item quarantine (a 30-day token expiring offline must not silently drain the queue into "failed") |
+  | 413 `file_too_large\|too_many_pixels` (fires BEFORE auth — an expired token can produce a 413), 415 `not_an_image`, 400 `missing_fields\|invalid_*`, 404 `not_found`, 403, 405 | **terminal** — drop/quarantine with the specific message; never retry |
+  | 429 `throttled` | backoff, honour `Retry-After` |
+  | 5xx / network throw | retry via `nextAttemptAt(attempts)` (monotonic backoff) |
+
+  PATCH table: 200 → success (clear pending, take `updated_at`); 400/403/404/405 → terminal
+  (**404 → drop the edit AND the stop** — C3); 401 → pause. Plus `sanitizeQueue` (#7): a torn or
+  legacy queue record on load is dropped with a reason, not a crash.
+- `order.js` — `orderStops(stops)` implementing the exact `STOP_ORDER_SQL` rule (yard CASE 0,
+  delivery CASE 2, else 1; `seq ASC, id ASC`); tested against the recorded fixture: **yard first,
+  delivery plant last** (I2 — the seed's two `seq=0` rows make the naive sort wrong).
+- `plan.js` — `planDownloads(bundle, haveBlobIds) -> urls[]`: skip stored blobs; **502
+  `tile_fetch_failed` thumb = skip, non-fatal**; a partial download is a first-class state (the UI
+  must be able to say "incomplete — N of M", #7).
+- `syncbar.js` — `syncBarState(prev, event)`: idle/syncing/offline/error/paused + persisted-status
+  string; the reducer behind "a dead radio must never produce a spinner".
+- `urls.js` — `revocableUrls(prevIds, nextIds)`: one object URL per photo id; revoke on screen
+  change and on tombstone removal.
+- `idb.js` — THIN: `open/upgrade + get/put/delete + transact(ops)`; exports `DB_VERSION` +
+  store-name constants so a test can assert the schema contract (#4). No logic lives here.
+- Recorder hygiene (M9): `record_fixtures.py` takes the token via **stdin or env — never argv**
+  (argv is in process listings and shell history — the server review's `--token` lesson), issues
+  **GETs only**, and the redaction normalizes the `me` block (`username`/`display_name` → `"driver"`)
+  — the recorded fixture otherwise holds nine real farm addresses.
+
+- [ ] **Step 1:** Record fixtures against the LIVE server: `fixtures/sync-601-13.json` (real
+  bundle: 1 route, 9 locations, 9 stops, photos empty today, tombstone rows empty) + one recorded
+  map-thumb header set. **Keep the recording byte-identical forever**; tombstone cases are
+  **separate hand-built variants** (`fixtures/sync-tombstone-variant.json`) because the recording
+  can't contain tombstones that don't exist yet (C2). Commit fixtures; verify no token/password
+  inside and `me` normalized.
+- [ ] **Step 2: Failing tests** (`node --test "pwa/tests/*.test.js"`): merge — tombstone removal +
+  **blob drop** (stop and photo), absent-id removal, optimistic photo keyed by `client_uuid`,
+  locations/routes never removed, `me` replaced, conflict list populated, pending-edit-wins
+  **only on field values of existing rows**, tombstone-beats-pending (the C3 sequence); queue —
+  every row of the status table via fake transport (201-replay adopts id/caption, 409 quarantine,
+  401 pauses the WHOLE queue, each terminal class, 429 backoff, 5xx retry), `sanitizeQueue`;
+  order — yard first / plant last on the recorded fixture; plan — skip-stored, 502 non-fatal,
+  incomplete counting; `no-innerhtml.test.js` — grep `pwa/public/**/*.js` for `innerHTML` → zero.
+- [ ] **Step 3:** Run → FAIL, implement, Run → PASS.
+- [ ] **Step 4: Commit** — `feat: pure sync core — op-list merge, ordering, queue classification, download planning`
 
 ### Task 4: Photo pipeline
 
-**Files:** Create `pwa/lib/resize.js`, `pwa/photos.js` (capture + upload transport),
-`pwa/tests/resize.test.js`, `pwa/tests/photos.test.js`.
+**Files:** `pwa/public/lib/resize.js`, `pwa/public/photos.js`, `pwa/tests/resize.test.js`,
+`pwa/tests/photos.test.js`.
 
-**Interfaces:**
-- `chooseResize(w, h, maxEdge=2048) -> {scale}` — PURE (client-side downscale before
-  upload: rural LTE bytes; the server re-encodes q85 + strips EXIF anyway, so this is
-  bandwidth-only and always safe to skip).
-- `uploadPhoto(transport, stopId, blob, caption, uuid) -> result` — INJECTABLE
-  transport (the `fetch_tile` pattern): `201` → success; `409` → per queue rules;
-  `401` → session-expired signal (UI: re-login prompt); network error → retry via
-  queue backoff. Capture: `<input type="file" accept="image/*" capture="environment">`
-  (camera) + a gallery input; `createImageBitmap` with EXIF-aware orientation; canvas
-  resize per `chooseResize`; any canvas failure → **fall back to original bytes**
-  (server handles EXIF via `exif_transpose`).
-- Blob previews: object URLs from queued/downloaded blobs, revoked on screen change.
+**Interfaces:** `chooseResize(w, h, maxEdge=2048) -> {scale}` — PURE (client downscale is
+bandwidth-only; the server re-encodes q85 + strips EXIF anyway — 2048 vs the spec's ~1600 is a
+named deviation, M6a). `uploadPhoto(transport, stopId, blob, caption, uuid)` — injectable
+transport; result handling delegates to `classifyResult` (Task 3); 201 → adopt `photo.id`/`caption`
++ reconcile the optimistic row by uuid; 409 → quarantine message; 401 → pause signal; terminal
+classes → specific messages. Capture: `<input type="file" accept="image/*" capture="environment">`
+(camera) **plus a separate gallery input** — the spec's "one input presents both natively" is false
+on iOS; two inputs is the fix (keep). `createImageBitmap` EXIF-aware; canvas resize per
+`chooseResize`; **any canvas failure → fall back to original bytes** (server does `exif_transpose`).
+Previews via `urls.js`.
 
-- [ ] **Step 1: Failing tests** (`resize.test.js`: scale decisions incl. no-op under
-  cap; `photos.test.js` with a fake transport: 201 path, 409-matching path,
-  409-mismatch quarantine, 401 signal, network-error retry — transport call log
-  asserted, nothing touches the network).
-- [ ] **Step 2:** Run → FAIL, implement, Run → PASS.
+- [ ] **Step 1: Failing tests:** resize decisions (incl. no-op under cap); photos — the full status
+  table against a fake transport with call-log assertions; optimistic-row reconciliation; canvas-failure
+  fallback path (injectable bitmap factory).
+- [ ] **Step 2:** Run → FAIL, implement, Run → PASS. Server suite still green (no server changes).
 - [ ] **Step 3: Commit** — `feat: camera/gallery capture, resize, idempotent upload queue`
 
 ### Task 5: UI (screens, sync bar, offline states)
 
-**Files:** Create `pwa/ui.js`, `pwa/app.js`, `pwa/styles.css`; modify `pwa/index.html`.
+**Files:** `pwa/public/ui.js`, `app.js`, `styles.css`; modify `index.html`.
 
-**Interfaces:** screens: **login** (username/password; registration folds in the
-signup code), **download** (progress: bundle → thumbs → photos), **stop list** (seq
-order; name; approach badge — color-coded pull-in / back-in / drive-through / NULL;
-thumbnail; photo count; pending-edit badge), **stop detail** (big Maps button →
-`window.open(saved maps_link)`; photo grid; add-photo (camera/gallery); notes +
-directions textareas → save queues a PATCH with pending indicator), **sync bar**
-(last-sync time, pending count, online/offline dot, "Sync now"). Offline banner when
-`navigator.onLine === false` or a sync fails. Vanilla DOM, one CSS file, ≥44 px
-targets, high contrast.
+**Interfaces:** screens — **login** (username/password; registration folds in the signup code;
+calls `navigator.storage.persist()` on success and stores the token), **download** (progress;
+"incomplete — N of M" state on partial), **stop list** (renders `orderStops` output ONLY — I2;
+name; approach badge color-coded pull-in/back-in/drive-through/NULL; thumbnail incl. server-rendered
+placeholder cards; photo count; pending badge), **stop detail** (big Maps button →
+`window.open(saved maps_link)`; photo grid; add-photo camera/gallery; notes + directions textareas →
+save queues a PATCH with pending indicator; **logout**), **sync bar** (`syncBarState` output: last-sync
+time, pending count, online/offline/paused dot, "Sync now", **"saved on device" vs "may be cleared"**
+persistence status). Offline banner when `navigator.onLine === false` or a sync fails. Error
+renderer reads **both envelopes** (I5). **All server text via `textContent`** (the no-innerhtml test
+guards it). "Download for offline" label (M7 — global snapshot, client filters `route_id`, no route
+picker in v1). Vanilla DOM, one CSS file, ≥44 px targets.
 
-- [ ] **Step 1:** Implement screens against the Task-3 core (no new logic in UI —
-  it renders state and dispatches intents; any logic found here belongs in `lib/`).
-- [ ] **Step 2:** Obscura smoke on PC1: open `http://127.0.0.1:9125/` (the mounted
-  shell), click through login → download → stops → detail with screenshots; fix what
-  the screenshots show.
-- [ ] **Step 3:** Server suite still green; `node --test pwa/tests/` still green.
-- [ ] **Step 4: Commit** — `feat: PWA screens — login, route download, stop cards, edits, sync bar`
+- [ ] **Step 1:** Implement against the Task-3 core — the UI renders state and dispatches intents;
+  any logic found here belongs in `lib/` (move it, test it there).
+- [ ] **Step 2:** Obscura smoke on PC1 against `http://127.0.0.1:9125/` (localhost IS a secure
+  context — fine for smoke; the Task-7 gate uses the HTTPS origin, I6.1): login → download → stops →
+  detail with screenshots; fix what the screenshots show.
+- [ ] **Step 3:** Server suite green; `node --test "pwa/tests/*.test.js"` green.
+- [ ] **Step 4: Commit** — `feat: PWA screens — login, offline download, stop cards, edits, sync bar, logout`
 
 ### Task 6: Service worker
 
-**Files:** Create `pwa/sw.js`; modify `pwa/app.js` (registration + update banner).
+**Files:** `pwa/public/sw.js`; modify `app.js` (registration + update banner).
 
-**Interfaces:** `sw.js` with a `VERSION` constant; install precaches the shell list
-(index, app.js, ui.js, lib/*, idb.js, styles.css, icons, manifest); activate prunes
-old caches; fetch handler: **shell = cache-first (versioned), everything else =
-network-only** — data lives in IndexedDB, the SW never caches API responses (single
-source of truth; no stale-data class of bugs). Update flow: new VERSION detected →
-banner "Reload for update" (conservative; no auto-`skipWaiting` loops).
+**Interfaces:** `sw.js` with a `VERSION` constant; install precaches the shell list; activate prunes
+old caches; fetch handler: **shell = cache-first (versioned), everything else = network-only — and
+`/api/*` is always bypassed** (single source of truth; asserted by test, M12, not trusted from prose).
+Update flow: new VERSION detected → banner "Reload for update" (conservative; no auto-`skipWaiting`
+loops). `sw.js` stays import-free (globals only) so `node --check`'s classic-script parse is valid —
+noted in the test file (M10).
 
-- [ ] **Step 1: Failing test** `pwa/tests/sw.test.js` (node:test): `sw.js` parses
-  (`node --check` via child_process or a syntax probe); every URL in the precache
-  list exists on disk (fs check — a renamed file can't silently break installs);
-  VERSION is present and bump-detectable.
+- [ ] **Step 1: Failing test** `pwa/tests/sw.test.js`: `sw.js` parses (`node --check`); **two-way
+  diff** — every `src`/`href` in `index.html` is in the precache list AND every precache URL exists
+  on disk (a renamed import = offline shell loads, then a blank screen; M12); fetch-handler source
+  bypasses `/api/`; VERSION present and bump-detectable.
 - [ ] **Step 2:** Run → FAIL, implement, Run → PASS.
-- [ ] **Step 3: Commit** — `feat: service worker — versioned shell precache, conservative updates`
+- [ ] **Step 3: Commit** — `feat: service worker — versioned shell precache, /api bypass, conservative updates`
 
-### Task 7: Tablet E2E gate (mandatory before Task 8)
+### Task 7: Device gate (mandatory before any shipping claim)
 
-**Files:** Create `pwa/docs/tablet-checklist.md`; results appended there with dates.
+**Files:** `pwa/docs/device-checklist.md`; results appended with dates.
 
-The checklist runs on the **Galaxy Tab S6** (ADB over OpenVPN when reachable; Derek-
-assisted with screenshots when not — the gate is the device, not the transport):
+**Stage A — PC1 Chrome against `https://routes.trihardgaming.com` (BLOCKING; Derek's earlier
+decision was PC1-first testing):** the HTTPS origin is mandatory — `http://<ip>:9125` is not a
+secure context: **no service worker, no install prompt, no standalone launch** (I6.1; localhost is
+the only allowed http origin, and that's Task 5's smoke, not this gate). Rows: login +
+`persist()` → "saved on device"; full download with progress; **devtools offline**: all 9 stops
+browse, thumbnails render (3 placeholder cards, 2 "approx — verify on site" bands — numbers verified
+against `seed/stops.csv`), queued edits survive restart; **two-device LWW (I6.2):** driver A edits
+notes offline, driver B edits the same field on another device/browser profile, A syncs — documented
+outcome must match the README claim Task 9 writes (an unexercised claim violates the honest-docs
+rule); clear-site-data → app says "not downloaded", never an empty stop list (I6.3); **partial
+download:** kill the network mid-download → "incomplete — N of M" (not 6 of 9 presented as whole);
+logout clears the token; SW update banner flow.
 
-- [ ] Install via browser (Add to Home Screen) → launches standalone, icon + splash.
-- [ ] Login with a real driver account (signup code) → "Download route 601-13"
-      completes with progress; size recorded.
-- [ ] **Airplane mode:** all 9 stops browse; thumbnails render incl. the three
-      placeholder cards and the two "approx — verify on site" bands; existing photos
-      display; Maps buttons open the saved link (link-out needs signal by nature —
-      recorded as such, not a failure).
-- [ ] Camera capture at a stop → queued (pending badge), app restart → **queue
-      survives** (IndexedDB persistence).
-- [ ] Notes edit offline → queued; airplane-mode restart → still queued.
-- [ ] Back online → Sync now → queue drains; server `audit_log` shows the contributor
-      rows; the new photo is fetchable via the API; thumbnails/photos still render
-      offline afterwards.
-- [ ] Kill-the-app-and-reopen offline → shell loads (SW precache), data intact.
-- [ ] Results + anomalies documented in the checklist file with dates. **No Task 8/9
-      claim ships before this gate has a passed run.**
+**Stage B — Galaxy Tab S6 (before README shipping claims; Derek-assisted when ADB-over-OpenVPN is
+down — the gate is the device, not the transport):** Add-to-HS install → standalone launch + icon +
+splash; **real camera capture** at a stop → queued → survives restart; Maps link-out opens (needs
+signal by nature — recorded as such, not a failure); real Android IDB eviction behavior spot-check;
+the queue-survives-restart and offline rows re-run on-device.
+
+- [ ] **Step 1:** Write the checklist file with every row above.
+- [ ] **Step 2:** Execute Stage A; document results + anomalies with dates. **No Task 8/9 claim
+      ships before Stage A passes.**
+- [ ] **Step 3:** Execute Stage B when the tablet is reachable; document. **No README shipping
+      claim before Stage B passes.**
+- [ ] **Step 4: Commit** — `docs: device gate results (stage A [+ B])`
 
 ### Task 8: TWA — the actual Android app
 
-**Files:** create `pwa/dist/` (gitignored), `pwa/keystore/` (gitignored),
-`pwa/.well-known/assetlinks.json` (committed — replaces the Task-1 placeholder);
-modify `README.md`, `.gitignore`.
+**Files:** `pwa/twa/twa-manifest.json` (committed), `pwa/public/.well-known/assetlinks.json`
+(replaces placeholder — committed), `README.md`, `.gitignore` (entries added in Task 1, M5);
+`pwa/dist/` (gitignored: TWA project + APK), `pwa/keystore/` (gitignored; NAS-backed).
 
-**Interfaces:** consumes: `npx @bubblewrap/cli` (Google's official tool — verified
-source), Unity's OpenJDK (`D:\Unity\Editor\6000.3.26f1\Editor\Data\PlaybackEngines\AndroidPlayer\OpenJDK`)
-and SDK build-tools 36.0.0 + platform-tools adb (all verified present 2026-12-09).
-Produces: signed APK, package `com.trihardgaming.routeguide`, launched from
-`https://routes.trihardgaming.com/`.
+**Interfaces:** consumes `npx @bubblewrap/cli` (v1.27.0, Google's official tool, Apache-2.0 —
+verified source; requires Node ≥18 ✓ 24.22.3 and **JDK 17 exactly** — Unity's OpenJDK is
+**Temurin 17.0.18 ✓ no conflict**, reviewer-verified). Produces: signed APK, package
+`com.trihardgaming.routeguide`, launched from `https://routes.trihardgaming.com/`.
 
-- [ ] **Step 1:** `bubblewrap init --manifest https://routes.trihardgaming.com/manifest.webmanifest
-      --packageName com.trihardgaming.routeguide` (JDK/SDK env pointed at Unity's);
-      record the CLI version used in the README.
-- [ ] **Step 2: Keystore discipline (two-place rule):** generated keystore copied to
-      `pwa/keystore/` (gitignored) AND `\\192.168.50.28\AI\route-guide\twa-keystore\`;
-      README documents both paths + the failure mode: **lose it = new signature =
-      every device must uninstall/reinstall.**
-- [ ] **Step 3:** Bubblewrap's generated `assetlinks.json` committed to
-      `pwa/.well-known/` (public information) → served by Task 1's mount; test:
-      `GET /.well-known/assetlinks.json` → 200 `application/json` (extend
-      `test_pwa_serving.py`).
-- [ ] **Step 4:** `bubblewrap build` → signed APK in `pwa/dist/` (gitignored);
-      document the sideload path in the README: `adb install` (Unity's platform-tools
-      adb) or transfer-and-tap on driver phones.
-- [ ] **Step 5: Device verify:** install on the Galaxy Tab → launches FULLSCREEN
-      standalone (no URL bar) → the Task-7 offline behaviors still hold inside the TWA
-      (TWA verifies asset links once online, then runs the same PWA).
-- [ ] **Step 6: Commit** — `feat: TWA Android packaging — signed APK path, assetlinks, keystore discipline`
-      (committed: assetlinks + README + .gitignore; NOT the APK/keystore binaries).
+**Environment pins (I7, all reviewer-verified):**
+- **Dedicated SDK copy — do NOT let Bubblewrap mutate Unity's SDK.** build-tools is 36.0.0-only in
+  Unity's tree; Bubblewrap pins its own `buildToolsVersion`/AGP and will install into whatever SDK
+  root it's pointed at. Copy (or `sdkmanager --sdk_root`) a dedicated tree outside
+  `D:/Unity/.../AndroidPlayer/SDK`, point Bubblewrap there, and record the choice in the README —
+  a Unity upgrade/verify-install would otherwise reset the mutation mid-project. SDK path contains
+  no spaces ✓ (Bubblewrap's known trap).
+- **`--directory pwa/dist/twa`** — `bubblewrap init` defaults to the CWD, which would drop the whole
+  generated Gradle project in the repo root for the next `git add -A`.
+- **`pwa/twa/twa-manifest.json` IS the rebuild input — commit it** (keystore path/alias only;
+  passwords via `BUBBLEWRAP_KEYSTORE_PASSWORD`/`BUBBLEWRAP_KEY_PASSWORD` env, never in the file).
+  Without it, re-signing or a version bump needs a hand-rebuilt project.
+- Task 8 depends on the **deployed public hostname** (init fetches the manifest over HTTPS): a
+  tunnel outage or a Task-1 regression surfaces as a confusing `fetch failed` at `init` — check
+  `https://routes.trihardgaming.com/manifest.webmanifest` → 200 first.
+
+- [ ] **Step 1:** Pre-flight: manifest URL 200; dedicated SDK tree in place; `bubblewrap init
+      --manifest https://routes.trihardgaming.com/manifest.webmanifest --packageName
+      com.trihardgaming.routeguide --directory pwa/dist/twa` (JDK/SDK env pointed at the pins).
+      Record the CLI version in the README.
+- [ ] **Step 2: Keystore discipline (two-place rule):** generated keystore → `pwa/keystore/`
+      (gitignored) AND `\\192.168.50.28\AI\route-guide\twa-keystore\`; README documents both paths +
+      the failure mode: **lose it = new signature = every device uninstalls/reinstalls.** The
+      keystore must never be under `pwa/public/` (C1 — structurally enforced by the layout).
+- [ ] **Step 3:** Bubblewrap's generated `assetlinks.json` → commit to `pwa/public/.well-known/`
+      (public information; served — Task 1's `test_wellknown_dir_served` covers it).
+- [ ] **Step 4:** `bubblewrap build` → signed APK in `pwa/dist/` (gitignored); README documents
+      sideloading: `adb install` (platform-tools adb) or transfer-and-tap on driver phones.
+- [ ] **Step 5: Device verify (I6.4):** install on the tablet/phone → launches FULLSCREEN standalone
+      (no URL bar) → **download the route INSIDE the TWA first** (a TWA runs in the APK's own
+      storage partition — browser-gate data does NOT carry in; testing airplane mode without an
+      in-TWA download "fails" for the wrong reason) → offline rows hold.
+- [ ] **Step 6: Commit** — `feat: TWA Android packaging — twa-manifest, assetlinks, keystore discipline`
+      (committed: twa-manifest.json + assetlinks + README; NOT the APK/keystore binaries).
 
 ### Task 9: Docs truth-up + handoff
 
-**Files:** modify `README.md`, `D:\AISHIT\AGENTS.md` (Route Guide row), ledger.
+**Files:** `README.md`, `docs/superpowers/specs/2026-12-09-route-guide-design.md` (amendment),
+`D:\AISHIT\AGENTS.md` (Route Guide row), ledger.
 
-- [ ] **Step 1:** README PWA section: install instructions (browser Add-to-HS + TWA
-      APK), what works offline (**only** what the Task-7 gate verified, with its date),
-      sync semantics (pending edits win until pushed; documented LWW), the token
-      threat-model note, honest gaps: no check-off/progress, no push, iOS unverified,
-      `/docs` still publicly reachable (decision stands: keep for v1).
-- [ ] **Step 2:** Remove/replace any remaining "GET / answers 404" claims (Task 1
-      staged them; now the root serves the real app).
-- [ ] **Step 3:** AGENTS.md row: PWA live, APK path, keystore NAS location, tablet
-      gate reference.
-- [ ] **Step 4: Commit** — `docs: PWA v1 shipped — README, AGENTS row, handoff notes`
+- [ ] **Step 1:** README PWA section: install (browser Add-to-HS + TWA APK path), what works
+      offline (**only** what the gate verified, with dates — Stage A/B distinction stated), sync
+      semantics (tombstone > pending > server precedence; documented LWW — **only if the I6.2
+      two-device row passed**), persistence status wording, logout, partial-download states, the
+      token threat-model note (textContent + CSP controls), honest gaps: no check-off/progress, no
+      push, iOS unverified, `/docs` still publicly reachable (decision stands: keep for v1).
+- [ ] **Step 2: Amend the spec** — TWA/APK is NOT in the spec's v1 scope (spec = installable PWA,
+      Play Store explicitly later); it's justified by Derek's 2026-12-09 directive ("the actual app
+      for android") — add the amendment so the documents agree (reviewer sanity-check).
+- [ ] **Step 3:** Remove/replace any remaining "GET / answers 404" claims (Task 1 staged them; the
+      root now serves the real app).
+- [ ] **Step 4:** AGENTS.md row: PWA live, APK path, keystore NAS location, gate reference.
+- [ ] **Step 5: Commit** — `docs: PWA v1 shipped — README, spec amendment, AGENTS row, handoff`
+
+## Spec deviations (named, per M6 — documented so the next reviewer doesn't re-open them)
+
+| # | spec says | plan does | why |
+|---|---|---|---|
+| a | client resize cap ~1600 px | 2048 px | server re-encodes q85 + strips EXIF regardless; the cap is bandwidth-only; 2048 keeps modern-phone quality |
+| b | photos/thumbs in the **Cache API** | IndexedDB blobs | photo GETs require a Bearer header; the Cache API is URL-keyed and would force token-in-query (forbidden by `test_photo_get_requires_bearer`) |
+| c | per-route "✓ cached / needs signal" badge | sync bar + persistence status replaces it | one global snapshot (M7) — a per-route badge promises a filter the API doesn't have |
+| d | v1 scope = installable PWA; Play Store later | TWA/APK added (Task 8) | Derek's directive 2026-12-09 ("the actual app for android"); spec amended in Task 9 Step 2 |
+| e | (CSP was my backlog) | CSP on the static mount IN v1 (Task 1) | security review #6: the XSS exfil path via driver-writable notes is real; CSP + textContent discipline are cheap and belong in v1 |
 
 ## Out of scope (deliberately)
 
-- Stop check-off / progress tracking (phase 2 per spec — the server schema has no
-  check-off tables yet; this plan does not add them).
-- Push notifications, multi-device real-time sync (documented LWW only).
-- Route management UI, user management UI (admin actions stay CLI/API for v1).
-- iOS verification, Play Store submission (Derek's $25-account decision, later).
-- CSP headers, token refresh, log rotation for the PWA origin (backlog).
-- Anything requiring server schema changes — the PWA consumes the locked v1 API.
+- Stop check-off / progress tracking (phase 2 per spec — no server schema changes in this plan).
+- Push notifications; multi-device real-time sync (documented LWW only).
+- Route management UI, user management UI (admin stays CLI/API for v1).
+- iOS verification; Play Store submission (Derek's $25-account decision, later).
+- Token refresh flow; service log rotation.
+- CSP beyond `default-src 'self'` on the static mount (reported-urls etc. are backlog).
 
-## Review Focus (for the plan reviewer)
+## Review-fix changelog (2026-12-09, plan-review-report.md → this revision)
 
-1. **Sync-merge rules vs the locked server contracts** — is there a data-loss hole
-   (pending edit vs tombstone vs updated_at)? Does "pending wins per field" contradict
-   anything `test_routes_stops.py` locks?
-2. **409 handling** vs `test_photos.py`'s idempotency semantics (matching-uuid replay
-   = 201-on-replay? or 409? — read the test, encode the truth in `queue.js`).
-3. **Static mount ordering + MIME** — can the mount shadow an API route (insertion
-   order in `create_app`)? Is `.webmanifest` MIME handling correct on Python 3.13?
-4. **node:test harness honesty** — is the pure/thin split actually testable, or does
-   logic leak into `idb.js`/`ui.js`? (The reviewer should name any leak.)
-5. **TWA prerequisites** — Unity's JDK (version?) + build-tools 36.0.0 vs Bubblewrap's
-   actual requirements; keystore handling; assetlinks serving through StaticFiles
-   (dot-directory — does Starlette serve `.well-known/`?).
-6. **Security** — token-in-IDB threat model adequate for v1? blob-URL lifecycle?
-   recorded fixtures containing anything sensitive?
-7. **The Task-7 gate** — sufficient as the verification standard, or are there
-   offline failure modes (quota eviction, SW update mid-offline, queue corruption)
-   that need a test rather than a checklist line?
+| Finding | Where it landed |
+|---|---|
+| **C1** whole `pwa/` tree served publicly (fixtures/keystore/APKs world-readable on the LIVE hostname) | Architecture restructured: served root = `pwa/public/` (shipping files only; tests/tools/keystore/dist structurally outside); Task 1 `test_repo_tree_not_served` (4 paths → 404) |
+| **C2** merge written against a nonexistent `deleted` array; real tombstones are in-band `deleted:0\|1`; photos have no `updated_at` | Contract Inventory now carries the exact five-key payload + per-element field sets (locked-test line refs); Task 3 merge rules rewritten verbatim from Focus #1 (incl. optimistic-photo `client_uuid` keying, int-not-bool, updated_at never decides overwrite); separate hand-built tombstone fixtures (recording stays byte-identical) |
+| **C3** "pending wins per field" resurrects server deletes → infinite PATCH-404 | Precedence stated once in Task 3: tombstone(existence) > pending(field value) > server row; tombstoned targets drop with user-visible reason; 404 = terminal class in the queue table |
+| **I1** 409/replay misread; no terminal classes | Full status→action table verbatim in Task 3 (replay = **201** adopting id/caption; 409 = cross-stop/uploader only → quarantine, never success; 401 pauses the WHOLE queue; 413/415/400/404/403/405 terminal; 429 honours Retry-After); Task 4 delegates to `classifyResult` |
+| **I2** sync is ORDER BY id; two seq=0 rows → naive sort starts at the delivery plant | `lib/order.js` `orderStops` (STOP_ORDER_SQL rule) + fixture test (yard first, plant last); Task 5 renders only its output |
+| **I3** `node --test pwa/tests/` fails on node 24 (dir arg resolves as module) | Every task's command fixed to `node --test "pwa/tests/*.test.js"` (quoted); no-package.json constraint stated (also M14) |
+| **I4** merge-apply + six more logic leaks in idb.js/ui.js | `mergeBundle` returns an op list `{put, del, delBlobs, conflicts}`; `idb.js` = transact(ops) + DB_VERSION/constants; extracted to lib/: `order.js`, `classifyResult`, 401-pause, `plan.js` (502-thumb non-fatal), `syncbar.js`, `urls.js`, `sanitizeQueue` |
+| **I5** mount sharp edges: import-time crash on missing dir; cwd-relative path; 405s; dual envelopes | Task 1 pins: exists-guard (warn+skip), absolute `parents[2]/"pwa"/"public"` + `ROUTE_GUIDE_PWA` override, `POST /api/nope → 405` test case, 405-terminal in queue; Global Constraints carry the two-envelope rule for the UI error renderer |
+| **I6** gate: HTTPS origin mandatory; LWW claim unexercised; eviction unhandled; TWA separate storage | Task 7 restructured (Stage A PC1-Chrome-on-HTTPS blocking per Derek's PC1-first decision; Stage B tablet before shipping claims); `persist()`/estimate/QuotaExceeded rows in Constraints + Tasks 5/7; two-device LWW row; clear-site-data + partial-download rows; Task 8 Step 5 downloads INSIDE the TWA first |
+| **I7** TWA: SDK mutation risk; init CWD pollution; twa-manifest uncommitted; deployed-hostname dependency | Task 8 Environment Pins: dedicated SDK tree (never Unity's), `--directory pwa/dist/twa`, `pwa/twa/twa-manifest.json` committed (paths/alias only, env passwords), manifest-URL pre-flight check; JDK 17.0.18 == Bubblewrap's exact requirement (no conflict) |
+| **M1** Python 3.14.9; `.webmanifest` MIME already native | Task 1 test comment + Serving pins: `add_type` = harmless insurance, not load-bearing |
+| **M2** over-specified Task-1 assertions | Root test asserts 200+text/html (not copy); `/api/nope` asserts `{"detail":"Not Found"}` + status (not `not_found` envelope); POST→405 case added |
+| **M3** three stop shapes; PATCH response ≠ sync row | Contract Inventory row + Task 3 rule: never merge a PATCH response; take `updated_at`, re-pull |
+| **M4** `deleted` is int 0/1; nullables everywhere | Task 3 rules + Contract Inventory ("INT, not a boolean") |
+| **M5** .gitignore ahead of the action | `pwa/dist/` + `pwa/keystore/` entries moved into Task 1 |
+| **M6** unnamed spec deviations | "Spec deviations" table (a–e) incl. the Cache-API-vs-IDB rationale and the iOS capture-input note |
+| **M7** "Download route 601-13" is fiction (sync is global) | Relabeled "Download for offline"; client filters `route_id`; no route picker in v1 (Goal + Task 5 + Contract Inventory) |
+| **M8** no logout / persist / QuotaExceeded | Logout in Task 5 screens + gate row; persist/estimate/quota in Global Constraints + Tasks 5/7 |
+| **M9** recorder hygiene | Task 3: token via stdin/env never argv; GETs only; `me` block normalized to `"driver"` |
+| **M10** `node --check` classic-script limit | Task 6: sw.js stays import-free; constraint noted in the test file |
+| **M11** generated icons unreferenced | Task 2 `shell.test.js`: every manifest icon + apple-touch-icon link + theme-color referenced in index.html |
+| **M12** SW test weaker than the failure it guards | Task 6: two-way precache↔index.html diff + `/api/` bypass asserted from source |
+| **M13** placeholder-card wording; checklist numbers | Constraints reworded (client displays the server-rendered card); 3 placeholders / 2 approx bands / 9 stops confirmed against `seed/stops.csv`, kept |
+| **M14** package.json trap | Global Constraints: no `pwa/package.json` (publicly fetchable under a served root; ESM detection makes it unnecessary) |
+| Security #6 (XSS exfil via notes; blob pinning) | Global Constraints: textContent-only + `no-innerhtml.test.js` grep + CSP on the static mount (Task 1) — v1, not backlog; `revocableUrls` lifecycle |
+| Sanity: suite count, spec scope, ordering | Task 1 gate stated as 106+8=114; spec amendment for TWA in Task 9 Step 2; ordering confirmed coherent (Task 3 independent of Task 1 — fixtures come from the live API; Task 8 depends on the deployed hostname) |
+| "Already right — do not fix" list | Preserved: contract-consumption rule, recorded fixtures, fetch→blob:, injectable transports, zero deps, SW never caching API responses, camera+gallery inputs, canvas-failure fallback, gate numbers, keystore two-place rule, APK uncommitted |
