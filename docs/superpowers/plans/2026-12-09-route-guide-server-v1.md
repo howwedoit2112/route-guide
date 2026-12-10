@@ -281,7 +281,7 @@
   - `DELETE /api/photos/<id>` — uploader or admin; soft-delete.
 
 **Steps:**
-- [ ] **Step 1: Write failing tests** `server/tests/test_photos.py`:
+- [x] **Step 1: Write failing tests** `server/tests/test_photos.py`:
   ```python
   def test_upload_png_creates_original_and_thumb(client, admin, stop):  # thumb max dim <= 400
   def test_same_client_uuid_is_idempotent(client, admin, stop):         # second upload same uuid -> same photo id, photos table count 1
@@ -295,9 +295,9 @@
   def test_path_containment_rejects_traversal(client, admin, stop):     # resolve helper rejects '../outside.jpg' style rel paths
   def test_driver_cannot_delete_others_photo(client, driver, admin, stop): # 403; admin -> 200
   ```
-- [ ] **Step 2:** Run → FAIL.
-- [ ] **Step 3:** Implement `photos.py` + endpoints (including the `stop` factory conftest fixture).
-- [ ] **Step 4:** Run → PASS. **Step 5: Commit** — `feat: photo pipeline with thumbnails, orientation fix, and uuid idempotency`
+- [x] **Step 2:** Run → FAIL.
+- [x] **Step 3:** Implement `photos.py` + endpoints (including the `stop` factory conftest fixture).
+- [x] **Step 4:** Run → PASS. **Step 5: Commit** — `feat: photo pipeline with thumbnails, orientation fix, and uuid idempotency`
 
 ---
 
