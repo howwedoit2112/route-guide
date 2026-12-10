@@ -214,6 +214,8 @@ apple-touch icons); `make_icons.py` regenerates the PNGs (Pillow, server venv).
 
 ### Task 3: Storage + sync engine (pure core) — the data-integrity task
 
+**Status: COMPLETE 2026-12-10 — commit `c7c53f8` (21 files, +2445: 8 lib/idb modules, 9 test files, 3 fixtures, record_fixtures.py); review APPROVED (0 Blocking / 0 Major / 5 Minor, all non-gating) — 12/12 mutants KILLED by named tests, contract fidelity verbatim (merge rules 1–5, C3, full queue table, STOP_ORDER_SQL ordering, thin idb), fixture sha e902355a…66b8 verified + C1 re-probed (fixtures 404 live), recorder hygiene source-read (env/stdin token only, GETs only, self-checking `_assert_clean`), all 7 deviations ACCEPT. node 71/71, pytest 114. Minors #1 (empty-transact guard), #2 (PATCH application: 200 adopts updated_at / 404 drops edit AND stop), #4 (caller honours stored nextAttemptAt) → folded into Task 5; #3 (shared-location re-download — harmless, seed 1:1) and #5 (jitterless backoff — deliberate) accepted.**
+
 **Files:** `pwa/public/lib/sync-merge.js`, `queue.js`, `order.js`, `plan.js`, `syncbar.js`,
 `urls.js`, `group.js`, `pwa/public/idb.js`, `pwa/tests/sync-merge.test.js`, `queue.test.js`,
 `order.test.js`, `plan.test.js`, `syncbar.test.js`, `urls.test.js`, `group.test.js`,
@@ -279,13 +281,13 @@ apple-touch icons); `make_icons.py` regenerates the PNGs (Pillow, server venv).
   **GETs only**, and the redaction normalizes the `me` block (`username`/`display_name` → `"driver"`)
   — the recorded fixture otherwise holds nine real farm addresses.
 
-- [ ] **Step 1:** Record fixtures against the LIVE server: `fixtures/sync-601-13.json` (real
+- [x] **Step 1:** Record fixtures against the LIVE server: `fixtures/sync-601-13.json` (real
   bundle: 1 route, 9 locations, 9 stops, photos empty today, tombstone rows empty) + one recorded
   map-thumb header set. **Keep the recording byte-identical forever**; tombstone cases are
   **separate hand-built variants** (`fixtures/sync-tombstone-variant.json`) because the recording
   can't contain tombstones that don't exist yet (C2). Commit fixtures; verify no token/password
   inside and `me` normalized.
-- [ ] **Step 2: Failing tests** (`node --test "pwa/tests/*.test.js"`): merge — tombstone removal +
+- [x] **Step 2: Failing tests** (`node --test "pwa/tests/*.test.js"`): merge — tombstone removal +
   **blob drop** (stop and photo), absent-id removal, optimistic photo keyed by `client_uuid`,
   locations/routes never removed, `me` replaced, conflict list populated, pending-edit-wins
   **only on field values of existing rows**, tombstone-beats-pending (the C3 sequence); queue —
@@ -296,8 +298,8 @@ apple-touch icons); `make_icons.py` regenerates the PNGs (Pillow, server venv).
   ("saved on device" / "may be cleared"); urls — revoke-on-screen-change and revoke-on-tombstone;
   group — per-stop photo grouping + pending flags; `no-innerhtml.test.js` — grep
   `pwa/public/**/*.js` for `innerHTML` → zero.
-- [ ] **Step 3:** Run → FAIL, implement, Run → PASS.
-- [ ] **Step 4: Commit** — `feat: pure sync core — op-list merge, ordering, queue classification, download planning`
+- [x] **Step 3:** Run → FAIL, implement, Run → PASS.
+- [x] **Step 4: Commit** — `feat: pure sync core — op-list merge, ordering, queue classification, download planning`
 
 ### Task 4: Photo pipeline
 
