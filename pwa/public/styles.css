@@ -249,6 +249,23 @@ h2 { font-size: 1.25rem; margin: 4px 0 12px; }
 }
 #offline-banner[hidden] { display: none; }
 
+/* Task 6: a new service-worker VERSION is waiting. Same sticky slot as the
+   offline banner; the driver taps "Reload for update" — never auto-reloaded. */
+#update-banner {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  background: #14304a;
+  color: #d7ecff;
+  border-top: 1px solid #3d7ea8;
+  font-weight: 600;
+}
+#update-banner[hidden] { display: none; }
+#update-banner .btn { margin-left: auto; }
+
 @media (min-width: 640px) {
   .thumb { width: 96px; height: 96px; }
 }

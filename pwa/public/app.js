@@ -56,6 +56,7 @@ import {
   renderOfflineBanner,
   renderStops,
   renderSyncBar,
+  renderUpdateBanner,
   setScreen,
 } from './ui.js';
 
@@ -1032,6 +1033,37 @@ async function handleCapturedFile(file) {
 
 // ------------------------------------------------------------------ boot ----
 
+/**
+ * watchForUpdates(registration) — offer a new VERSION, never force it.
+ *
+ * sw.js never calls skipWaiting; a worker that reaches `installed` while this
+ * page is still controlled is WAITING. The banner's "Reload for update" is the
+ * only thing that promotes it (conservative: no auto-reload loop can eat a
+ * half-typed note).
+ */
+function watchForUpdates(registration) {
+  const offer = () => renderUpdateBanner(state.ui, { visible: true });
+  if (registration.waiting) offer(); // an update was already waiting at boot
+  registration.addEventListener('updatefound', () => {
+    const installing = registration.installing;
+    if (!installing) return;
+    installing.addEventListener('statechange', () => {
+      if (installing.state === 'installed' && registration.waiting) offer();
+    });
+  });
+}
+
+/** Register /sw.js. Failure is honest and harmless: the app works online. */
+async function registerServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  try {
+    const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    watchForUpdates(registration);
+  } catch {
+    // No service worker: the shell needs the network, and nothing else changes.
+  }
+}
+
 function wireEvents() {
   const ui = state.ui;
   ui.login.form.addEventListener('submit', handleLogin);
@@ -1078,11 +1110,13 @@ function wireEvents() {
   window.addEventListener('offline', () => {
     dispatch({ type: 'offline' });
   });
+  ui.updateBanner.button.addEventListener('click', () => window.location.reload());
 }
 
 async function boot() {
   state.ui = mountUi(document);
   wireEvents();
+  registerServiceWorker();
 
   try {
     state.db = await openDb();

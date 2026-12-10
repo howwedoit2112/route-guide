@@ -158,6 +158,21 @@ function buildDetail(doc, section) {
   };
 }
 
+function buildUpdateBanner(doc) {
+  // Task 6: a new VERSION is installed and WAITING. The worker never calls
+  // skipWaiting; the driver taps this, the reload promotes the waiting worker.
+  const banner = el(doc, 'div', {
+    className: 'update-banner',
+    attrs: { id: 'update-banner', role: 'status', 'aria-live': 'polite' },
+  });
+  banner.hidden = true;
+  const text = el(doc, 'span', { className: 'update-text', text: 'A new version is ready.' });
+  const button = button(doc, 'Reload for update', 'btn btn-small');
+  banner.append(text, button);
+  doc.body.append(banner);
+  return { banner, text, button };
+}
+
 /** mountUi(doc) — fill the shell once; returns refs for the renderers. */
 export function mountUi(doc = globalThis.document) {
   const ui = {
@@ -170,6 +185,7 @@ export function mountUi(doc = globalThis.document) {
   }
   ui.syncbar = doc.getElementById('syncbar');
   ui.offlineBanner = doc.getElementById('offline-banner');
+  ui.updateBanner = buildUpdateBanner(doc);
 
   ui.bar = buildSyncbar(doc, ui.syncbar);
   ui.login = buildLogin(doc, ui.screens.login);
@@ -338,4 +354,16 @@ export function renderSyncBar(ui, state) {
 export function renderOfflineBanner(ui, { visible = false, text = null } = {}) {
   ui.offlineBanner.hidden = !visible;
   if (text) ui.offlineBanner.textContent = text;
+}
+
+/**
+ * renderUpdateBanner(ui, {visible}) — show/hide "Reload for update".
+ *
+ * Conservative by construction: this only makes the offer. The reload is the
+ * driver's tap (app.js wires it), so a new worker activates on the next page
+ * load instead of yanking the page out from under a half-typed note.
+ */
+export function renderUpdateBanner(ui, { visible = false } = {}) {
+  if (!ui.updateBanner) return;
+  ui.updateBanner.banner.hidden = !visible;
 }
