@@ -4,9 +4,12 @@ Backend for a milk-hauling route guide: driver accounts, routes/locations/stops,
 photo pipeline, offline-sync contract. FastAPI + SQLite on PC1, reachable via the
 existing Cloudflare tunnel at `https://routes.trihardgaming.com`.
 
-**Status: Tasks 1-7** — schema, auth, endpoints, maps-link resolver, photo
-pipeline, seed importer (route `601-13` loaded), and the Windows service with
-its NAS mirror. The PWA and the public tunnel hostname are still to come.
+**Status: Tasks 1-8** — schema, auth, endpoints, maps-link resolver, photo
+pipeline, seed importer (route `601-13` loaded), the Windows service with its NAS
+mirror, and the public tunnel hostname (`https://routes.trihardgaming.com`).
+**The PWA does not exist yet:** this is a JSON API and nothing else — see
+[Public access](#public-access-cloudflare-tunnel) for what does and does not
+work over the tunnel today.
 
 ## Layout
 
@@ -87,7 +90,7 @@ From `server/`:
 ```
 
 `signup-code rotate` prints a new 24-character code once and stores it in `meta`.
-Registration (later task) requires that code; there is no email anywhere in the flow.
+Registration requires that code; there is no email anywhere in the flow.
 
 Accounts and sessions:
 
@@ -221,3 +224,83 @@ route-guide/
   module-relative `server/data/photos`, so it cannot follow the cwd the way the old DB default
   did. Pinning it would only add a second place to edit.
 
+## Public access (Cloudflare tunnel)
+
+Live: `https://routes.trihardgaming.com` → tunnel `aishit`
+(`bc7642f7-8fcb-4c13-98ca-d212b1b98aee`) → `http://127.0.0.1:9125`. Verified from
+outside the LAN on **2026-12-09**.
+
+What works today, and what does not:
+
+- `GET /api/health` → 200 `{"ok":true,"mirror":"ok","mirror_age_s":...}`.
+- The whole driver flow over the public URL: `POST /api/register` (201) →
+  `POST /api/login` (200, returns `token`) → `GET /api/sync` (200, `me` block with
+  `role:"driver"`). Proven end-to-end through the tunnel with a throwaway driver.
+- **`GET /` answers 404** `{"detail":"Not Found"}`. v1 has no static mount and no
+  app UI — that arrives with the PWA plan. **"health is 200" is not "v1 shipped".**
+- `/docs` and `/openapi.json` are reachable through the tunnel too (FastAPI's
+  default). Harmless for now, but it is public API surface; the PWA plan should
+  decide whether to disable them.
+
+### Tunnel change history / how to add a hostname
+
+Ingress lives in `C:\Users\Derek\.cloudflared\config.yml` (local config, not the
+dash). It also carries `metrics: 127.0.0.1:20919` — **keep that key**. Rules are
+evaluated **top-down, first match wins, and the last rule must be the catch-all**
+(`service: http_status:404`); this hostname's rule was inserted above it. Config is
+read **at connector start**, so edits do nothing until the connector restarts.
+
+```yaml
+  - hostname: routes.trihardgaming.com
+    service: http://127.0.0.1:9125  # route-guide API on PC1 (2026-12-09)
+    originRequest:
+      connectTimeout: 15s
+      httpHostHeader: routes.trihardgaming.com
+```
+
+The 2026-12-09 change is exactly that block; the pre-change file is
+`config.yml.bak-task8-20261209-202017` (next to `config.yml.bak-ipchg-20261027`).
+Restore it if the rule ever needs backing out.
+
+1. **Back up** `config.yml`, then edit. Validate before restarting:
+   `python -c "import yaml; print(yaml.safe_load(open('config.yml'))['ingress'])"`.
+2. **DNS:** `cloudflared tunnel route dns aishit routes.trihardgaming.com` →
+   `INF Added CNAME`. Additive and reversible. The hostname is proxied, so a
+   `type=A` DoH lookup answers Cloudflare edge IPs with an empty CNAME — that is
+   CNAME flattening, not a missing route.
+3. **Restart the connector:** `Get-Process cloudflared | Stop-Process -Force`. The
+   `bin\cloudflared-tunnel.cmd` supervisor loop (`:loop`) respawns it in ~10 s with
+   the new config. Confirm a **new PID** and `curl http://127.0.0.1:20919/ready` →
+   200. Do not touch the `Cloudflared_Tunnel` task.
+4. **Blip check:** `fuel.trihardgaming.com` and `party.trihardgaming.com` share
+   this one connector, so a restart can briefly 5xx them. Re-check both
+   (`/api/health` on each) — not just the hostname you changed.
+
+If the public URL serves 522 after a restart, suspect zombie connectors: multiple
+instances fail the metrics bind but still register, and the edge reaps them slowly.
+Clean state = kill the `.cmd` supervisor first, then cloudflared, confirm exactly
+**one** instance, wait, retry.
+
+**Boot-to-public needs both loops.** cloudflared starts from its own at-logon task,
+so a public URL requires the connector *and* the API up: that task plus
+`RouteGuide-Server` (see [Service](#service-windows-1270019125)). The elevated
+`scripts\install-schtasks.ps1` run is still outstanding — until Derek runs it, both
+loops come back only at the next interactive logon.
+
+### Throwaway driver account
+
+`throwaway-task8` (role `driver`, display name "Throwaway driver (Task 8
+public-path check)") was created on 2026-12-09 to prove register → login → sync
+over the public URL. **v1 has no user-delete endpoint**, so it stays — the first
+driver account, dormant, holding no data of its own. Its password was never
+recorded. Remove it whenever a delete/disable path exists.
+
+### `mirror:"stale"` on an idle server (by design)
+
+`/api/health` reports `mirror:"stale"` once the last successful mirror is over 24 h
+old (see [NAS mirror](#nas-mirror-the-two-place-rule)). A server that sits idle for
+a day therefore goes `stale` **on purpose**: "no fresh backup in 24 h" is true and
+worth surfacing, and v1 deliberately makes no code change to hide it. A future
+watcher should tell *stale with no writes* (expected, harmless) apart from *writes
+landing while the mirror fails* (a real problem — normally `error`, meaning the
+share is unreachable or the sentinel failed).
