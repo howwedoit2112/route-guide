@@ -9,18 +9,28 @@ used in that same thread".
 """
 
 import hmac
+import logging
 import os
 import sqlite3
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 
-from app import auth, db, geo, logic, photos
+from app import auth, db, geo, logic, nas_mirror, photos
 
 HERE = Path(__file__).resolve().parent
-DEFAULT_DB_PATH = HERE / "data" / "route-guide.db"
+# Task 6 carry-forward: the service must serve the SAME file the CLIs
+# (`create-admin`, `print-session`, the seed import) write. `manage.py`
+# resolves `server/data/route-guide.db`; this used to resolve the different
+# `server/app/data/route-guide.db`, so uvicorn would have served a fresh empty
+# database while the populated one sat one directory over — indistinguishable
+# from data loss.
+DEFAULT_DB_PATH = HERE.parent / "data" / "route-guide.db"
+
+logger = logging.getLogger("route_guide.mirror")
 
 SIGNUP_CODE_KEY = "signup_code"
 
@@ -129,9 +139,50 @@ def _stop_payload(row) -> dict:
 
 # --- app factory ----------------------------------------------------------
 
-def create_app(db_path: str) -> FastAPI:
-    app = FastAPI(title="Route Guide API", version="1.0.0")
+def _mirror_target(configured: str | None) -> str | None:
+    """`ROUTE_GUIDE_MIRROR`: unset/off disables; anything else is the target."""
+    if configured is None:
+        return None
+    value = configured.strip()
+    if not value or value.lower() in ("off", "0", "false", "no"):
+        return None
+    return value
+
+
+def create_app(db_path: str, mirror_target: str | None = None) -> FastAPI:
+    target = _mirror_target(
+        mirror_target if mirror_target is not None
+        else os.environ.get("ROUTE_GUIDE_MIRROR")
+    )
+    mirror_state = nas_mirror.MirrorState(target=target, enabled=target is not None)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        """Start the mirror only after the target proves it is writable."""
+        if mirror_state.enabled:
+            ok, error = nas_mirror.check_sentinel(mirror_state.target or "")
+            if ok:
+                mirror_state.sentinel_ok = True
+                # A restart must not look like "never mirrored" (null) when the
+                # share is healthy; carry the last outcome across.
+                mirror_state.seed_from_manifest()
+                mirror_state.start(app.state.db_path, str(photos.storage_root()))
+            else:
+                mirror_state.record_sentinel_failure(error or "sentinel failed")
+                logger.error(
+                    "NAS mirror DISABLED: sentinel write/read failed at %s: %s "
+                    "(health reports mirror='error'; fix share auth with a bare "
+                    "'net use <share> /persistent:yes', never /user:+ /savecred)",
+                    mirror_state.target, error,
+                )
+        try:
+            yield
+        finally:
+            mirror_state.stop()
+
+    app = FastAPI(title="Route Guide API", version="1.0.0", lifespan=lifespan)
     app.state.db_path = str(db_path)
+    app.state.mirror = mirror_state
 
     @app.exception_handler(photos.PhotoRejected)
     def _photo_rejected(request: Request, exc: photos.PhotoRejected):
@@ -166,9 +217,14 @@ def create_app(db_path: str) -> FastAPI:
 
     @app.get("/api/health")
     def health():
-        # `mirror` is the enum shape from Global Constraints (ok|stale|error|null);
-        # Task 7 fills it in, v1 serves null until the NAS mirror exists.
-        return {"ok": True, "mirror": None, "mirror_age_s": None}
+        """Enum-only mirror state: ok|stale|error|null + age.
+
+        The UNC path and any exception text live in the server log and
+        `last-mirror.json`; a public payload that echoes a share path tells an
+        unauthenticated caller about the LAN.
+        """
+        state = app.state.mirror
+        return {"ok": True, "mirror": state.status(), "mirror_age_s": state.age_s()}
 
     @app.post("/api/register", status_code=201)
     def register(
@@ -651,7 +707,31 @@ def create_app(db_path: str) -> FastAPI:
             return geo.error_result("missing_url")
         return geo.resolve_maps_link(url.strip())
 
+    # --- NAS mirror (Task 7) ---------------------------------------------
+
+    @app.post("/api/backup")
+    def backup(user=Depends(require_admin)):
+        """Admin-only: run the mirror now and return `mirror_now`'s dict.
+
+        `mirror_now` never raises, so a dead share answers 200 with
+        `{"ok": false, "error": ...}` — the caller reads the result instead of
+        parsing a 500. Errors carry share paths/exception text here and in the
+        log; `/api/health` stays enum-only.
+        """
+        state = app.state.mirror
+        if not state.enabled:
+            return {"ok": False, "error": "mirror_disabled"}
+
+        result = nas_mirror.mirror_now(
+            app.state.db_path, str(photos.storage_root()), state.target or ""
+        )
+        if result.get("ok"):
+            state.record_success(result)
+        else:
+            state.record_failure(result.get("error") or "mirror failed")
+        return result
+
     return app
 
 
-app = create_app(os.environ.get("ROUTE_GUIDE_DB", str(HERE / "data" / "route-guide.db")))
+app = create_app(os.environ.get("ROUTE_GUIDE_DB", str(DEFAULT_DB_PATH)))

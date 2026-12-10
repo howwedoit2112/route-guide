@@ -4,9 +4,9 @@ Backend for a milk-hauling route guide: driver accounts, routes/locations/stops,
 photo pipeline, offline-sync contract. FastAPI + SQLite on PC1, reachable via the
 existing Cloudflare tunnel at `https://routes.trihardgaming.com`.
 
-**Status: Tasks 1-6** — schema, auth, endpoints, maps-link resolver, photo
-pipeline, and the seed importer (route `601-13` loaded). The Windows service +
-NAS mirror (Task 7) and the PWA are still to come.
+**Status: Tasks 1-7** — schema, auth, endpoints, maps-link resolver, photo
+pipeline, seed importer (route `601-13` loaded), and the Windows service with
+its NAS mirror. The PWA and the public tunnel hostname are still to come.
 
 ## Layout
 
@@ -22,12 +22,14 @@ server/
     geo.py       # Google Maps link resolver (SSRF-guarded)
     photos.py    # upload -> re-encode -> thumbnails
     importer.py  # seed CSV -> API (never the DB)
+    nas_mirror.py# VACUUM INTO snapshots + photo copy to the NAS (never raises)
   tests/
     conftest.py  # env setup before importing app; db_path + conn fixtures
     test_db.py, test_auth.py, test_routes_stops.py, test_resolver.py,
-    test_photos.py, test_importer.py
+    test_photos.py, test_importer.py, test_nas_mirror.py
 scripts/
   import_seed.py # seed/stops.csv -> a running server (dry-run + commit)
+  install-schtasks.ps1  # start-at-boot task (elevated, Derek's one manual step)
 docs/superpowers/{plans,specs}/
 seed/            # canonical seed CSV (imported by scripts/import_seed.py)
 ```
@@ -128,3 +130,90 @@ cd server && .venv/Scripts/python.exe -m app.manage print-session derek | \
 empty CSV fields become NULL (`lat`/`lon` are never fabricated as `0.0`; a
 non-numeric coordinate skips the row with a reason), `stop.seq` comes from the
 CSV, and `notes` are stored as `[county: <county>] <csv notes>`.
+
+## Service (Windows, `127.0.0.1:9125`)
+
+A hidden, self-supervising loop — same shape as `fuel-log.cmd`:
+
+| file | role |
+|---|---|
+| `C:\Users\Derek\bin\route-guide.cmd` | the loop: `cd` into `server/`, run uvicorn, restart on exit |
+| `C:\Users\Derek\bin\route-guide.vbs` | runs the `.cmd` with window style 0 (no console window) |
+| Startup `route-guide.lnk` | → `wscript` + the `.vbs`; starts at interactive logon |
+| `scripts/install-schtasks.ps1` | creates the start-at-boot task (not run here; see below) |
+
+The launcher pins, absolutely, `ROUTE_GUIDE_DB` =
+`D:\AISHIT\hermesworkspace\projects\route-guide\server\data\route-guide.db` and
+`ROUTE_GUIDE_MIRROR` = `\\192.168.50.28\AI\route-guide\`; it clears
+`PYTHONPATH`/`PYTHONHOME`/`VIRTUAL_ENV` (the user environment leaks a cp314
+`PYTHONPATH`, and `pydantic_core` then fails to import) and appends to
+`%LOCALAPPDATA%\hermes\logs\route-guide.log`.
+
+**Start / stop / restart**
+
+```bash
+wscript "C:\Users\Derek\bin\route-guide.vbs"      # start (hidden)
+curl http://127.0.0.1:9125/api/health             # -> {"ok":true,"mirror":"ok","mirror_age_s":3}
+```
+
+- **Stop:** kill the `cmd.exe` that runs `route-guide.cmd` (the loop's parent), then the
+  python child if it lingers.
+- **Restart:** kill that same `cmd.exe` — *not* `python.exe`. Killing python alone is exactly
+  what the loop survives: it respawns the server in ~1 s.
+- Two pythons are involved (the venv shim spawns uv's `cpython-3.14`), so find the listener by
+  port — `netstat -ano | findstr :9125` — never by image name. **`9120` is the fuel-log API:
+  hands off.**
+
+**Start-at-boot — Derek's one manual step (elevated):**
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-schtasks.ps1
+schtasks /Query /TN RouteGuide-Server     # verify
+```
+
+Creates Scheduled Task `RouteGuide-Server` (ONSTART + 30 s delay, runs as SYSTEM). Honest
+caveats, not claims:
+
+- Without that task the Startup `.lnk` fires only at **interactive logon**: after a power cut
+  at the lock screen the service stays down until someone logs in. Nothing here claims
+  boot-to-public on its own (cloudflared's task is at-logon too).
+- The task runs as SYSTEM and a `net use` mapping is per-user. If SYSTEM cannot see the share,
+  the mirror's sentinel check fails on purpose — health reports `mirror:"error"` and the log
+  says why — while the API itself keeps serving.
+- The visible restart gap is ~1 s, not 5 s: `timeout /t 5` returns immediately when the hidden
+  launcher has no console stdin. A crash loop therefore spins, and the log is unbounded
+  (rotation is phase 2).
+
+## NAS mirror (the two-place rule)
+
+Every database write is followed, after a 30 s debounce (db / `-wal` mtime polling), by a
+mirror run into `\\192.168.50.28\AI\route-guide\`:
+
+```
+route-guide/
+  backup/route-guide-<YYYYMMDDThhmmssffffffZ>.db   # VACUUM INTO snapshots, newest 30 kept
+  photos/...                                       # new/changed photos only
+  last-mirror.json                                 # ok, error, snapshot, counts, exclusions
+```
+
+- `nas_mirror.mirror_now(db_path, photos_dir, target)` opens its **own** SQLite connection
+  (`busy_timeout=5000`) and **never raises**: a dead share returns `{"ok": false, "error": ...}`.
+- **Sentinel prerequisite:** at startup the app writes, reads back and deletes a file under the
+  target. If that fails the mirror stays disabled, `/api/health` shows `mirror:"error"`, and the
+  log carries the path and the reason. The second copy is never silently missing.
+- `/api/health` is **enum-only**: `mirror` ∈ `ok|stale|error|null` (`stale` = last success more
+  than 24 h ago; `null` = enabled but no successful mirror yet) plus `mirror_age_s`. UNC paths
+  and exception text live in the server log and `last-mirror.json` — never in the public payload.
+- `POST /api/backup` (admin) forces one run now and returns `mirror_now`'s dict (200 with
+  `ok:false` when the share is down, not a 500).
+- **`mapthumbs/` is deliberately NOT mirrored** — it is a regenerable cache, not data; a later
+  rebuild must not look like data loss. The same goes for deletions: the mirror does not
+  propagate them (it is a backup; it keeps history until rotation prunes it).
+- A missing `photos/` directory is tolerated (production has none yet), as is a missing
+  `mapthumbs/`.
+- `ROUTE_GUIDE_MIRROR=off` (or unset) disables the thread entirely — which is how the test
+  suite runs: tests never touch the NAS or the production database.
+- `ROUTE_GUIDE_PHOTOS` is *not* pinned in the launcher: `photos.storage_root()` defaults to a
+  module-relative `server/data/photos`, so it cannot follow the cwd the way the old DB default
+  did. Pinning it would only add a second place to edit.
+
