@@ -303,6 +303,8 @@ apple-touch icons); `make_icons.py` regenerates the PNGs (Pillow, server venv).
 
 ### Task 4: Photo pipeline
 
+**Status: COMPLETE 2026-12-10 — commit `b973488` (4 files, +880: lib/resize.js, photos.js, resize.test.js, photos.test.js); review APPROVED (0 Blocking / 0 Major / 3 Minor + 3 nits) — mutants **9/9 KILLED**, delegation PROVEN (zero status literals in photos.js; processQueue sole result handler; adoption keys from photoKey/blobKeysForPhoto; previews from revocableUrls), thinness + injectability confirmed (fakeDocument/fakeBitmap/canvasFactory — no browser in node tests), node **113** (71+7+35; 35=17+12+6 exact), pytest **114**. Minors #1 (partial-store guards can duplicate/lose rows), #2 (moveBlob throw escapes a successful 201), #3 (crash window is ZERO rows — adapter must bind put+del via idb.transact) + Task-3 minors #1/#2 → **Task 5 STEP 0**; Task-3 #4 (nextAttemptAt honoring) + the transact binding are **Task 5 body requirements**; nits 4–6 accepted (same-pure-function double classify; under-cap HEIC → terminal 415 is a documented consequence of deviation #5; real browsers always call toBlob back).**
+
 **Files:** `pwa/public/lib/resize.js`, `pwa/public/photos.js`, `pwa/tests/resize.test.js`,
 `pwa/tests/photos.test.js`.
 
@@ -317,12 +319,12 @@ on iOS; two inputs is the fix (keep). `createImageBitmap` EXIF-aware; canvas res
 `chooseResize`; **any canvas failure → fall back to original bytes** (server does `exif_transpose`).
 Previews via `urls.js`.
 
-- [ ] **Step 1: Failing tests:** resize decisions (incl. no-op under cap); photos — the full status
+- [x] **Step 1: Failing tests:** resize decisions (incl. no-op under cap); photos — the full status
   table against a fake transport with call-log assertions; optimistic-row reconciliation; canvas-failure
   fallback path (injectable bitmap factory).
-- [ ] **Step 2:** Run → FAIL, implement, Run → PASS (`node --test "pwa/tests/*.test.js"` — quoted;
+- [x] **Step 2:** Run → FAIL, implement, Run → PASS (`node --test "pwa/tests/*.test.js"` — quoted;
   preflight issue 3). Server suite still green at **114** (no server changes).
-- [ ] **Step 3: Commit** — `feat: camera/gallery capture, resize, idempotent upload queue`
+- [x] **Step 3: Commit** — `feat: camera/gallery capture, resize, idempotent upload queue`
 
 ### Task 5: UI (screens, sync bar, offline states)
 
