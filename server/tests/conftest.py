@@ -121,3 +121,59 @@ def admin(db_path):
 @pytest.fixture
 def driver(db_path):
     return _make_user(db_path, "driver", "driver")
+
+
+# --- Task 5 fixtures ------------------------------------------------------
+# Contract (plan Task 1 Step 7, line 97): `stop` is a factory creating
+# route -> location -> stop through the API as admin and returning
+# {route_id, location_id, stop_id}, so `client, admin, stop` compose.
+
+
+@pytest.fixture
+def stop(client, admin):
+    """Factory: creates a route + farm location + pickup stop via the API."""
+
+    def _hdr():
+        return {"Authorization": f"Bearer {admin['token']}"}
+
+    counter = {"n": 0}
+
+    def _make(kind="pickup", location_kind="farm", name=None):
+        counter["n"] += 1
+        n = counter["n"]
+        code = f"T5-{n}"
+        route_resp = client.post(
+            "/api/routes",
+            json={"code": code, "name": f"Task 5 route {n}"},
+            headers=_hdr(),
+        )
+        assert route_resp.status_code == 201, route_resp.text
+        route = route_resp.json()["route"]
+
+        loc_resp = client.post(
+            "/api/locations",
+            json={"kind": location_kind, "name": name or f"Task 5 farm {n}"},
+            headers=_hdr(),
+        )
+        assert loc_resp.status_code == 201, loc_resp.text
+        location = loc_resp.json()["location"]
+
+        stop_resp = client.post(
+            "/api/stops",
+            json={
+                "route_id": route["id"],
+                "seq": n,
+                "kind": kind,
+                "location_id": location["id"],
+            },
+            headers=_hdr(),
+        )
+        assert stop_resp.status_code == 201, stop_resp.text
+        stop_row = stop_resp.json()["stop"]
+        return {
+            "route_id": route["id"],
+            "location_id": location["id"],
+            "stop_id": stop_row["id"],
+        }
+
+    return _make

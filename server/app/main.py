@@ -14,10 +14,10 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from fastapi import Body, Depends, FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse, Response
 
-from app import auth, db, geo, logic
+from app import auth, db, geo, logic, photos
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_DB_PATH = HERE / "data" / "route-guide.db"
@@ -132,6 +132,26 @@ def _stop_payload(row) -> dict:
 def create_app(db_path: str) -> FastAPI:
     app = FastAPI(title="Route Guide API", version="1.0.0")
     app.state.db_path = str(db_path)
+
+    @app.exception_handler(photos.PhotoRejected)
+    def _photo_rejected(request: Request, exc: photos.PhotoRejected):
+        return _error(exc.status, exc.code)
+
+    @app.middleware("http")
+    async def photo_content_length_guard(request: Request, call_next):
+        """Reject an oversized upload before the multipart body is parsed.
+
+        Locked guard order (Task 5): the Content-Length check must precede any
+        body read, so this cannot live in the endpoint (FastAPI parses the
+        form before the handler runs). The chunked running cap in
+        `photos.read_upload` backstops a missing or lying header.
+        """
+        if (request.method == "POST"
+                and request.url.path.startswith("/api/stops/")
+                and request.url.path.endswith("/photos")
+                and photos.content_length_exceeded(request)):
+            return _error(413, "file_too_large")
+        return await call_next(request)
 
     @app.get("/api/health")
     def health():
@@ -502,6 +522,89 @@ def create_app(db_path: str) -> FastAPI:
                 (auth.utcnow_iso(), stop_id),
             )
             conn.commit()
+        return {"ok": True}
+
+    # --- photos (Task 5) --------------------------------------------------
+
+    @app.post("/api/stops/{stop_id}/photos", status_code=201)
+    def upload_photo(
+        stop_id: int,
+        user=Depends(require_user),
+        conn=Depends(get_conn),
+        file: UploadFile = File(...),
+        caption: str | None = Form(default=None),
+        client_uuid: str = Form(...),
+    ):
+        """Any authenticated user uploads; files and names are server-made."""
+        row = conn.execute(
+            "SELECT id FROM stops WHERE id=? AND deleted=0", (stop_id,)
+        ).fetchone()
+        if row is None:
+            return _error(404, "not_found")
+        data = photos.read_upload(file)
+        photo = photos.save_photo(
+            conn, stop_id, user["id"], data, caption, client_uuid
+        )
+        return {"photo": photo}
+
+    def _photo_file(conn, photo_id: int, column: str):
+        row = conn.execute(
+            f"SELECT id, {column} AS rel FROM photos WHERE id=? AND deleted=0",
+            (photo_id,),
+        ).fetchone()
+        if row is None or not row["rel"]:
+            raise photos.PhotoRejected(404, "not_found")
+        path = photos.resolve_photo_path(row["rel"])
+        try:
+            return path.read_bytes()
+        except OSError:
+            raise photos.PhotoRejected(404, "not_found") from None
+
+    def _image_response(request: Request, data: bytes):
+        etag = photos.etag_for(data)
+        headers = {
+            "ETag": etag,
+            "Cache-Control": "private, max-age=31536000, immutable",
+        }
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers=headers)
+        return Response(content=data, media_type="image/jpeg", headers=headers)
+
+    @app.get("/api/photos/{photo_id}")
+    def get_photo(
+        photo_id: int,
+        request: Request,
+        user=Depends(require_user),
+        conn=Depends(get_conn),
+    ):
+        """Bearer required — never token-in-query (it would land in logs)."""
+        return _image_response(request, _photo_file(conn, photo_id, "path"))
+
+    @app.get("/api/photos/{photo_id}/thumb")
+    def get_photo_thumb(
+        photo_id: int,
+        request: Request,
+        user=Depends(require_user),
+        conn=Depends(get_conn),
+    ):
+        return _image_response(request, _photo_file(conn, photo_id, "thumb_path"))
+
+    @app.delete("/api/photos/{photo_id}")
+    def delete_photo(
+        photo_id: int,
+        user=Depends(require_user),
+        conn=Depends(get_conn),
+    ):
+        """Uploader or admin; soft delete keeps the row as a tombstone."""
+        row = conn.execute(
+            "SELECT id, uploaded_by, deleted FROM photos WHERE id=?", (photo_id,)
+        ).fetchone()
+        if row is None or row["deleted"]:
+            return _error(404, "not_found")
+        if user["role"] != "admin" and row["uploaded_by"] != user["id"]:
+            return _error(403, "not_uploader")
+        conn.execute("UPDATE photos SET deleted=1 WHERE id=?", (photo_id,))
+        conn.commit()
         return {"ok": True}
 
     @app.get("/api/routes/{code}/full")

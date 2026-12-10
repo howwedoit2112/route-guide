@@ -58,6 +58,8 @@ Notes:
 - `photos.client_uuid` uniqueness is a **partial** index over active rows only
   (`ux_photos_client_uuid_active ... WHERE deleted=0`), so a retry after a soft
   delete may insert fresh while active duplicates are still rejected.
+- Uploaded photos are **re-encoded server-side** at JPEG q85 (EXIF stripped, so
+  camera GPS never leaves the phone) — the stored "original" is not the raw bytes.
 
 Database path: `ROUTE_GUIDE_DB`, defaulting to `server/data/route-guide.db`
 (gitignored).
