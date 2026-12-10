@@ -94,10 +94,22 @@ test('transact runs puts, dels and blob drops in ONE readwrite transaction', asy
   assert.deepEqual(summary, { puts: 1, dels: 1, blobs: 1 });
 });
 
+test('an empty op list resolves without opening a transaction (real IDB throws on an empty scope)', async () => {
+  const calls = [];
+  const { db } = fakeDb(calls);
+  const summary = await transact(db, {});
+  assert.deepEqual(calls, [], 'db.transaction must never be called with an empty store list');
+  assert.deepEqual(summary, { puts: 0, dels: 0, blobs: 0 });
+
+  const alsoEmpty = await transact(db, { put: [], del: [], delBlobs: [] });
+  assert.deepEqual(calls, []);
+  assert.deepEqual(alsoEmpty, { puts: 0, dels: 0, blobs: 0 });
+});
+
 test('a failed transaction rejects instead of pretending success', async () => {
   const calls = [];
   const { db, tx } = fakeDb(calls);
-  const promise = transact(db, { put: [], del: [], delBlobs: [] });
+  const promise = transact(db, { put: [{ store: STORE.STOPS, value: { id: 3 } }] });
   tx.onerror();
   await assert.rejects(promise, /boom/);
 });

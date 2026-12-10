@@ -10,7 +10,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -62,6 +62,29 @@ test('app skeleton containers exist for the Task 5 screens', () => {
     assert.match(html, new RegExp(`id="${id}"`), `missing #${id}`);
   }
   assert.match(html, /<main id="main">/);
+});
+
+test('every local href/src in the shell resolves to a shipped file (dangling-ref scan)', () => {
+  const refs = [];
+  const pattern = /\b(?:href|src)="([^"]+)"/g;
+  let match;
+  while ((match = pattern.exec(html))) {
+    const ref = match[1];
+    // Only same-origin paths are shipped files; anchors/external URLs are not.
+    if (!ref.startsWith('/') || ref.startsWith('//')) continue;
+    refs.push(ref);
+  }
+
+  assert.ok(refs.length >= 5, `expected the shell's asset references, found ${refs.length}`);
+  for (const ref of refs) {
+    if (ref === '/') continue; // the root maps to index.html itself
+    const pathname = ref.split(/[?#]/)[0];
+    const file = path.join(PUBLIC, decodeURIComponent(pathname.slice(1)));
+    assert.ok(
+      existsSync(file) && statSync(file).isFile(),
+      `dangling reference ${ref} — the shell points at a file that is not shipped`,
+    );
+  }
 });
 
 test('shell carries no inline script or style (CSP default-src self would block it)', () => {

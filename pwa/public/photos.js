@@ -162,22 +162,34 @@ export async function prepareImage(source, options = {}) {
  *
  * The optimistic row is keyed `uuid:<client_uuid>`; the adopted row is keyed
  * `id:<id>` (lib/sync-merge.js's photoKey is the single source of that shape).
- * Delete-then-put, so a crash between the two operations leaves ONE row, never
- * two. Local blobs follow the row (full + thumb) so a preview does not vanish
- * while the server thumb is still downloading.
+ * The row swap is one step when the store offers `replacePhoto` (Task 5 binds
+ * it to idb.js's `transact`, so delete+put commit atomically); otherwise it is
+ * delete-then-put. The three read/write methods are REQUIRED — a partial store
+ * once left TWO rows (get+put, no delete) or deleted a row and wrote nothing,
+ * so a missing method now throws before anything is touched.
+ *
+ * Local blobs follow the row (full + thumb) so a preview does not vanish while
+ * the server thumb is still downloading. A blob move that throws (quota, a
+ * stale handle) is reported as `moveBlobFailed` — never a rejection after the
+ * server 201.
  *
  * `store` is the thin IndexedDB seam: {getPhoto, putPhoto, deletePhoto,
- * moveBlob?} — Task 5 binds it to idb.js's get/put/delete.
+ * replacePhoto?, moveBlob?} — Task 5 binds it to idb.js.
  */
+const REQUIRED_STORE_METHODS = ['getPhoto', 'putPhoto', 'deletePhoto'];
+
 export async function reconcileAdoption(store, adoption) {
   if (!store || !adoption) return null;
+  for (const method of REQUIRED_STORE_METHODS) {
+    if (typeof store[method] !== 'function') {
+      throw new TypeError(`reconcileAdoption needs a store with ${method}()`);
+    }
+  }
   if (adoption.id === null || adoption.id === undefined || !adoption.client_uuid) return null;
 
   const optimisticKey = photoKey({ client_uuid: adoption.client_uuid });
   const serverKey = photoKey({ id: adoption.id });
-  const existing = typeof store.getPhoto === 'function'
-    ? await store.getPhoto(optimisticKey)
-    : null;
+  const existing = await store.getPhoto(optimisticKey);
   // Nothing optimistic to reconcile: the row will arrive as a server row at
   // the next sync (or is already keyed by id).
   if (!existing) return null;
@@ -191,17 +203,28 @@ export async function reconcileAdoption(store, adoption) {
     pending: false,
   };
 
-  if (typeof store.deletePhoto === 'function') await store.deletePhoto(optimisticKey);
-  if (typeof store.putPhoto === 'function') await store.putPhoto(row);
+  if (typeof store.replacePhoto === 'function') {
+    await store.replacePhoto(optimisticKey, row);
+  } else {
+    await store.deletePhoto(optimisticKey);
+    await store.putPhoto(row);
+  }
 
+  let moveBlobFailed = false;
   if (typeof store.moveBlob === 'function') {
     const [oldFull, oldThumb] = blobKeysForPhoto({ client_uuid: adoption.client_uuid });
     const [newFull, newThumb] = blobKeysForPhoto({ id: adoption.id });
-    await store.moveBlob(oldFull, newFull);
-    await store.moveBlob(oldThumb, newThumb);
+    try {
+      await store.moveBlob(oldFull, newFull);
+      await store.moveBlob(oldThumb, newThumb);
+    } catch {
+      // The row is already adopted; a failed blob move must not reject the
+      // caller after a successful 201 (the retry is an idempotent replay).
+      moveBlobFailed = true;
+    }
   }
 
-  return row;
+  return { row, moveBlobFailed };
 }
 
 /**
@@ -258,6 +281,7 @@ export async function uploadPhoto(transport, stopId, blob, caption, uuid, option
     photo: null,
     adoption: null,
     reconciled: false,
+    moveBlobFailed: false,
     paused: false,
     queue: result.queue,
     attempts: undefined,
@@ -267,10 +291,14 @@ export async function uploadPhoto(transport, stopId, blob, caption, uuid, option
   if (result.completed.length > 0) {
     const adopted = result.adopted[0] ?? null;
     const photo = adopted ? { id: adopted.id, caption: adopted.caption } : null;
-    const reconciled = adopted && options.store
-      ? (await reconcileAdoption(options.store, adopted)) !== null
-      : false;
-    return { ...base, photo, adoption: adopted, reconciled };
+    let reconciled = false;
+    let moveBlobFailed = false;
+    if (adopted && options.store) {
+      const outcome = await reconcileAdoption(options.store, adopted);
+      reconciled = outcome !== null;
+      moveBlobFailed = outcome?.moveBlobFailed === true;
+    }
+    return { ...base, photo, adoption: adopted, reconciled, moveBlobFailed };
   }
 
   if (result.paused) {

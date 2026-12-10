@@ -436,6 +436,90 @@ test('a fallback after a successful decode still reports the decoded dimensions'
 
 // ------------------------------------------------------------- previews ------
 
+test('a partial store THROWS instead of duplicating or losing the optimistic row', async () => {
+  const optimisticKey = photoKey({ client_uuid: UUID });
+  const adoption = { client_uuid: UUID, id: 41, caption: null };
+
+  // get + put but NO deletePhoto: the old code silently left TWO rows.
+  const photos = new Map([[optimisticKey, { key: optimisticKey, client_uuid: UUID, stop_id: 5 }]]);
+  const getPutOnly = {
+    photos,
+    async getPhoto(key) { return photos.get(key) ?? null; },
+    async putPhoto(row) { photos.set(row.key, row); },
+  };
+  await assert.rejects(
+    reconcileAdoption(getPutOnly, adoption),
+    /deletePhoto/,
+    'a store that cannot delete must not be trusted to reconcile',
+  );
+  assert.equal(photos.size, 1, 'nothing was written: the optimistic row is still the only row');
+  assert.equal(photos.has(optimisticKey), true);
+
+  // get + delete but NO putPhoto: the old code deleted the row and wrote nothing.
+  const deletes = [];
+  const getDeleteOnly = {
+    async getPhoto() { return { key: optimisticKey, client_uuid: UUID, stop_id: 5 }; },
+    async deletePhoto(key) { deletes.push(key); },
+  };
+  await assert.rejects(reconcileAdoption(getDeleteOnly, adoption), /putPhoto/);
+  assert.deepEqual(deletes, [], 'the guard throws before anything is deleted');
+
+  // A store with no read at all is equally unusable.
+  await assert.rejects(reconcileAdoption({ putPhoto() {}, deletePhoto() {} }, adoption), /getPhoto/);
+});
+
+test('replacePhoto (Task 5 idb.transact binding) swaps delete+put into ONE call', async () => {
+  const optimisticKey = photoKey({ client_uuid: UUID });
+  const store = fakeStore({
+    [optimisticKey]: { key: optimisticKey, client_uuid: UUID, stop_id: 5, caption: 'offline', pending: true },
+  });
+  const replacements = [];
+  store.replacePhoto = async (oldKey, row) => {
+    replacements.push([oldKey, row.key]);
+    store.photos.delete(oldKey);
+    store.photos.set(row.key, row);
+  };
+
+  const outcome = await reconcileAdoption(store, { client_uuid: UUID, id: 41, caption: 'server' });
+
+  assert.deepEqual(replacements, [[optimisticKey, 'id:41']]);
+  assert.deepEqual(
+    store.calls.filter(([op]) => op !== 'move' && op !== 'get'),
+    [],
+    'no separate delete/put transactions — the adapter binds both atomically',
+  );
+  assert.equal(store.photos.has(optimisticKey), false);
+  assert.equal(store.photos.get('id:41').caption, 'server');
+  assert.equal(outcome.moveBlobFailed, false);
+});
+
+test('a moveBlob throw is a flag on a SUCCESSFUL 201, never a rejection', async () => {
+  for (const failOn of ['full', 'thumb']) {
+    const optimisticKey = photoKey({ client_uuid: UUID });
+    const store = fakeStore({
+      [optimisticKey]: { key: optimisticKey, client_uuid: UUID, stop_id: 5, caption: 'offline', pending: true },
+    });
+    const [uuidFull, uuidThumb] = blobKeysForPhoto({ client_uuid: UUID });
+    let moves = 0;
+    store.moveBlob = async (from) => {
+      moves += 1;
+      const failingKey = failOn === 'full' ? uuidFull : uuidThumb;
+      if (from === failingKey) throw new DOMException('quota', 'QuotaExceededError');
+    };
+
+    const body = { photo: { id: 41, caption: 'server', client_uuid: UUID } };
+    const transport = transportOf({ status: 201, body });
+    const result = await uploadPhoto(transport.fn, 5, original(), 'offline', UUID, { now: NOW, store });
+
+    assert.equal(result.action, 'success', `${failOn}: the upload itself succeeded`);
+    assert.equal(result.reconciled, true, `${failOn}: the row was adopted`);
+    assert.equal(result.moveBlobFailed, true, `${failOn}: the blob failure is surfaced as a flag`);
+    assert.equal(store.photos.has(optimisticKey), false);
+    assert.equal(store.photos.has('id:41'), true);
+    assert.ok(moves >= 1);
+  }
+});
+
 test('previews are driven by lib/urls.js decisions (revoke on change, create on render)', () => {
   const calls = [];
   const controller = {

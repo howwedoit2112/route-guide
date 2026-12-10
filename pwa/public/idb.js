@@ -91,6 +91,16 @@ export function transact(db, ops = {}) {
   }
   if (blobDels.length > 0) stores.add(STORE.BLOBS);
 
+  // An empty op list must not reach `db.transaction([], 'readwrite')` — a
+  // real IndexedDB throws on an empty scope (the fake-db test cannot see it).
+  // Merge always emits at least `me`, so this is only the latent edge.
+  if (puts.length === 0 && dels.length === 0 && blobDels.length === 0) {
+    return Promise.resolve({ puts: 0, dels: 0, blobs: 0 });
+  }
+  if (stores.size === 0) {
+    return Promise.reject(new TypeError('transact operations name no store'));
+  }
+
   return new Promise((resolve, reject) => {
     const tx = db.transaction([...stores], 'readwrite');
     tx.oncomplete = () => resolve({ puts: puts.length, dels: dels.length, blobs: blobDels.length });

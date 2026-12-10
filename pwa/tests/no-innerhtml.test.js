@@ -49,6 +49,7 @@ test('the pure-core modules are present (the grep is not vacuous)', () => {
     'lib/syncbar.js',
     'lib/urls.js',
     'lib/group.js',
+    'lib/patch.js',
     'idb.js',
   ]) {
     assert.ok(names.includes(expected), `missing ${expected}`);
