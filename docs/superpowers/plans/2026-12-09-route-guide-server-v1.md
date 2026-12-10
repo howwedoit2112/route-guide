@@ -386,11 +386,11 @@
 - Produces: `https://routes.trihardgaming.com/api/health` → 200 `{"ok":true,...}`
 
 **Steps (follow `cloudflare-tunnel-rig` skill):**
-- [ ] **Step 1:** Load `cloudflare-tunnel-rig`; back up `config.yml`.
-- [ ] **Step 2:** Add ingress `- hostname: routes.trihardgaming.com / service: http://127.0.0.1:9125` (above any catch-all); ensure the DNS route exists for the hostname per the skill (`cloudflared tunnel route dns` or the config-based flow the skill documents).
-- [ ] **Step 3:** Restart cloudflared by killing its PID (the self-supervising loop respawns it). **Note:** brief WatchParty blip possible — `fuel.` and `party.` share this tunnel config, so after the restart check **both** `party.trihardgaming.com/api/health` and the fuel-log health endpoint, expect 200 on each — not just WatchParty.
-- [ ] **Step 4: Verify public path:** `curl -s https://routes.trihardgaming.com/api/health` → `{"ok":true}`; register a throwaway driver via the public URL; `GET /api/sync` with its token → 200 with `me` block. **v1 has no user-delete endpoint — do not claim a soft-delete here:** leave the throwaway as the first driver account (or dormant) and note it in the README.
-- [ ] **Step 5: Note for the README (do not overclaim):** `https://routes.trihardgaming.com/` serves **nothing** until the PWA plan lands — no static mount exists in v1, so `/` 404s; "health is 200" is not "v1 shipped". Also document: boot-to-public without logon requires the Task 7 scheduled task (cloudflared's own task is at-logon too). README update: service control, mirror path + enum semantics, seed run, hostname, throwaway account. **Commit** — `docs: readme + tunnel deploy notes`
+- [x] **Step 1:** Load `cloudflare-tunnel-rig`; back up `config.yml`.
+- [x] **Step 2:** Add ingress `- hostname: routes.trihardgaming.com / service: http://127.0.0.1:9125` (above any catch-all); ensure the DNS route exists for the hostname per the skill (`cloudflared tunnel route dns` or the config-based flow the skill documents).
+- [x] **Step 3:** Restart cloudflared by killing its PID (the self-supervising loop respawns it). **Note:** brief WatchParty blip possible — `fuel.` and `party.` share this tunnel config, so after the restart check **both** `party.trihardgaming.com/api/health` and the fuel-log health endpoint, expect 200 on each — not just WatchParty.
+- [x] **Step 4: Verify public path:** `curl -s https://routes.trihardgaming.com/api/health` → `{"ok":true}`; register a throwaway driver via the public URL; `GET /api/sync` with its token → 200 with `me` block. **v1 has no user-delete endpoint — do not claim a soft-delete here:** leave the throwaway as the first driver account (or dormant) and note it in the README.
+- [x] **Step 5: Note for the README (do not overclaim):** `https://routes.trihardgaming.com/` serves **nothing** until the PWA plan lands — no static mount exists in v1, so `/` 404s; "health is 200" is not "v1 shipped". Also document: boot-to-public without logon requires the Task 7 scheduled task (cloudflared's own task is at-logon too). README update: service control, mirror path + enum semantics, seed run, hostname, throwaway account. **Commit** — `docs: readme + tunnel deploy notes`
 
 ---
 
