@@ -411,7 +411,7 @@
   - `GET /api/locations/<id>/map-thumb` (any authenticated user) → image bytes, `Cache-Control: private, max-age=604800`
 
 **Steps:**
-- [ ] **Step 1: Write failing tests** `server/tests/test_mapthumb.py`:
+- [x] **Step 1: Write failing tests** `server/tests/test_mapthumb.py`:
   ```python
   def test_render_mocks_tiles_to_jpeg():        # fake fetch_tile -> 4 solid 256px PNGs -> 512x512 JPEG on disk
   def test_null_coords_placeholder():           # location w/o coords -> placeholder bytes, fetch_tile never called
@@ -419,10 +419,10 @@
   def test_cache_hit_skips_fetch():             # second render_or_load -> fetch_tile call count stays 0
   def test_coords_change_regenerates():         # update location lat -> next call re-fetches
   ```
-- [ ] **Step 2:** Run → FAIL.
-- [ ] **Step 3:** Implement `mapthumb.py` + endpoint.
-- [ ] **Step 4:** Run → PASS.
-- [ ] **Step 5: Commit** — `feat: OSM map thumbnails with placeholder, approx annotation + cache`
+- [x] **Step 2:** Run → FAIL.
+- [x] **Step 3:** Implement `mapthumb.py` + endpoint.
+- [x] **Step 4:** Run → PASS.
+- [x] **Step 5: Commit** — `feat: OSM map thumbnails with placeholder, approx annotation + cache`
 
 ---
 
