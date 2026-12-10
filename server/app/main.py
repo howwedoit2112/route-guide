@@ -145,6 +145,17 @@ def create_app(db_path: str) -> FastAPI:
         body read, so this cannot live in the endpoint (FastAPI parses the
         form before the handler runs). The chunked running cap in
         `photos.read_upload` backstops a missing or lying header.
+
+        Two deliberate consequences:
+
+        - 413 is decided **before auth** (Minor 7). The check never reads the
+          body, which is the whole point, so an expired-token client sending an
+          oversize upload sees `file_too_large` rather than `401`. Cheap
+          pre-parse reject wins; the client retries with a fresh token anyway.
+        - With **no Content-Length** (chunked) nothing is rejected here, and
+          Starlette spools the file part to temp disk before `read_upload`
+          caps it (Minor 6 — streaming guard deferred to the PWA plan; browser
+          `fetch()` always sends the header).
         """
         if (request.method == "POST"
                 and request.url.path.startswith("/api/stops/")

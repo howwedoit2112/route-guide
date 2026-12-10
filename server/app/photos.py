@@ -41,8 +41,12 @@ PHOTO_FIELDS = (
     "id, stop_id, uploaded_by, path, thumb_path, caption, client_uuid, "
     "created_at, deleted"
 )
+# The API element never carries the storage-only `path`: /full and /sync omit
+# it deliberately (test_routes_stops.py pins its absence), and the upload
+# response must not invent a third photo shape. `thumb_path` is what a client
+# needs — the routes take an id, never a path.
 PHOTO_PAYLOAD_FIELDS = (
-    "id", "stop_id", "uploaded_by", "path", "thumb_path", "caption",
+    "id", "stop_id", "uploaded_by", "thumb_path", "caption",
     "client_uuid", "created_at",
 )
 
@@ -76,7 +80,18 @@ def resolve_photo_path(rel: str) -> Path:
 
 
 def content_length_exceeded(request) -> bool:
-    """True when the declared body is over the cap (checked before parsing)."""
+    """True when the declared body is over the cap (checked before parsing).
+
+    This compares the **whole request body** — multipart boundaries, part
+    headers, the `client_uuid`/`caption` fields and the file bytes together —
+    to `MAX_BYTES`. That is the plan's literal rule ("Content-Length > 10 MB").
+
+    `read_upload` below compares a different quantity: the **file bytes** only
+    (the stored-bytes guard). They are different on purpose — this one is a
+    cheap reject on the declared length, so a file a few hundred bytes under
+    10 MB is still refused pre-parse while the running cap would have taken
+    it. Neither number is a promise about the other.
+    """
     raw = request.headers.get("content-length")
     if not raw:
         return False
@@ -89,7 +104,15 @@ def content_length_exceeded(request) -> bool:
 
 def read_upload(upload) -> bytes:
     """Read an upload in chunks, aborting as soon as the running total exceeds
-    the cap. Defense for a missing or lying Content-Length."""
+    the cap. Defense for a missing or lying Content-Length.
+
+    Caveat: with no Content-Length (chunked) this runs *after* Starlette has
+    already spooled the file part to a temp file — FastAPI parses forms before
+    the handler, and `max_part_size` covers non-file fields only. Browser
+    `fetch()` always sends a Content-Length, so the pre-parse guard is the
+    normal path; a streaming guard is deferred to the PWA plan (controller
+    ruling, Task 5 review Minor 6).
+    """
     source = getattr(upload, "file", upload)
     chunks = []
     total = 0
@@ -172,6 +195,16 @@ def save_photo(conn, stop_id: int, user_id: int, data: bytes,
         thumb = rgb.copy()
         thumb.thumbnail((THUMB_MAX, THUMB_MAX), Image.Resampling.LANCZOS)
         thumb.save(thumb_path, format="JPEG", quality=THUMB_QUALITY)
+    except Exception:
+        # The original is written first, so a thumb failure would leave it
+        # behind with no row referencing it. Clean the pair before re-raising;
+        # a half-written thumb goes too.
+        for path in (original, thumb_path):
+            try:
+                path.unlink()
+            except OSError:
+                pass
+        raise
     finally:
         rgb.close()
 
