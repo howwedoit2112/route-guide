@@ -153,13 +153,24 @@ def test_repo_tree_not_served(client):
 
 
 def test_csp_header_on_static_only(client):
-    """XSS exfil control: CSP on mount-served responses only (M-fix, security #6)."""
+    """XSS exfil control: CSP on mount-served responses only (security #6).
+
+    Exempt set is **path-segment** matched: the JSON API and FastAPI's own docs
+    surface (`/docs`, `/redoc`, `/openapi.json` — Swagger/ReDoc load their
+    bundles from a CDN) stay CSP-free, while `/apifoo` — not under `/api` — must
+    carry the header. That near-miss pins the segment-boundary rule: a bare
+    string-prefix match would silently exempt every `/api*` file.
+    """
     static = client.get("/")
     assert static.headers["content-security-policy"] == "default-src 'self'"
 
-    api = client.get("/api/health")
-    assert "content-security-policy" not in api.headers
+    for path in ("/api/health", "/docs", "/redoc", "/openapi.json"):
+        resp = client.get(path)
+        assert resp.status_code == 200, path
+        assert "content-security-policy" not in resp.headers, path
 
-    docs = client.get("/docs")
-    assert docs.status_code == 200
-    assert "content-security-policy" not in docs.headers
+    # No such file — 404 rendered through the mount — but still static-mount
+    # territory, so the header must ride it.
+    near_miss = client.get("/apifoo")
+    assert near_miss.status_code == 404
+    assert near_miss.headers["content-security-policy"] == "default-src 'self'"

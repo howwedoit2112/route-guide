@@ -784,19 +784,32 @@ def create_app(db_path: str, mirror_target: str | None = None) -> FastAPI:
             "(set ROUTE_GUIDE_PWA to override; API routes unaffected)", pwa_root,
         )
 
-    _csp_exempt = ("/api", "/docs", "/redoc", "/openapi.json")
+    # CSP exempt set, matched on PATH SEGMENTS — not string prefixes. A bare
+    # `startswith("/api")` would also exempt a future static `/apidocs.html`;
+    # first-segment membership keeps `/apifoo` guarded (pinned by
+    # `test_csp_header_on_static_only`). `/docs/oauth2-redirect` stays covered
+    # by the prefix+"/" rule.
+    _csp_exempt_prefixes = ("/api", "/docs", "/redoc")
+    _csp_exempt_exact = ("/openapi.json",)
+
+    def _csp_exempt_path(path: str) -> bool:
+        return path in _csp_exempt_exact or any(
+            path == prefix or path.startswith(prefix + "/")
+            for prefix in _csp_exempt_prefixes
+        )
 
     @app.middleware("http")
     async def pwa_csp_guard(request: Request, call_next):
         """CSP on mount-served responses only (security #6 XSS exfil control).
 
-        Swagger UI at /docs and the JSON API stay exempt so they keep working.
-        A missing static asset raises HTTPException inside the mount; that
-        404 is rendered by FastAPI's handler and carries no header, which is
-        fine — nothing is rendered from it.
+        Swagger UI at /docs, ReDoc at /redoc, /openapi.json and the JSON API
+        stay exempt so they keep working (they load bundles from a CDN).
+        A missing static asset raises HTTPException inside the mount; FastAPI
+        renders that 404 and this middleware still attaches the header to it —
+        harmless, since nothing is rendered from an empty 404 body.
         """
         response = await call_next(request)
-        if pwa_mounted and not request.url.path.startswith(_csp_exempt):
+        if pwa_mounted and not _csp_exempt_path(request.url.path):
             response.headers.setdefault("Content-Security-Policy", "default-src 'self'")
         return response
 
