@@ -189,26 +189,28 @@ Create `pwa/public/index.html` (placeholder), `pwa/public/manifest.webmanifest` 
 
 ### Task 2: App shell, manifest, icons
 
+**Status: COMPLETE 2026-12-10 — commits `a1c3842` (STEP 0: Task 1 review minors — segment-boundary CSP exempt, /apifoo assertion, docstring) + `21e0762` (shell, manifest, generated icons); review APPROVED (0 Blocking / 0 Major / 3 Minor — #1 maskable safe-zone art untested: ACCEPTED for v1 placeholder art, revisit with real branding at TWA; #2 moot — shell.test.js ruled in-plan; #3 dangling-ref scan is /icons/-only: folded into Task 5). node 12/12, pytest 114. Shell + icons live-probed without restart; STEP 0 CSP live after controller restart (PID 6832): /apifoo → 404 + CSP, /api/health exempt.**
+
 **Files:** `pwa/public/index.html` (real shell), `pwa/public/manifest.webmanifest` (full),
 `pwa/public/icons/*`, `pwa/tools/make_icons.py`, `pwa/tests/icons.test.js`, `pwa/tests/shell.test.js`.
 
 **Interfaces:** installable manifest (standalone, `start_url: "/"`, 192/512 + maskable +
 apple-touch icons); `make_icons.py` regenerates the PNGs (Pillow, server venv).
 
-- [ ] **Step 1:** `tools/make_icons.py` — Pillow route icon (high-contrast: rounded square, route
+- [x] **Step 1:** `tools/make_icons.py` — Pillow route icon (high-contrast: rounded square, route
   line + pin motif); emits `icon-192.png`, `icon-512.png`, `icon-maskable-512.png` (safe-zone
   padding), `apple-touch-icon-180.png`. Commit script AND PNGs.
-- [ ] **Step 2: Failing tests** (`node --test "pwa/tests/*.test.js"`): `icons.test.js` — PNG IHDR
+- [x] **Step 2: Failing tests** (`node --test "pwa/tests/*.test.js"`): `icons.test.js` — PNG IHDR
   dimensions == 192/512/512/180 (bytes 16–24 big-endian, no deps); manifest lists every emitted
   icon with correct `sizes`+`purpose`. `shell.test.js` (M11) — **every manifest icon AND the
   `<link rel="apple-touch-icon" href="/icons/apple-touch-icon-180.png">` + `theme-color` meta are
   referenced in `index.html`** (an unreferenced generated icon is an unused generated icon).
-- [ ] **Step 3:** Run → FAIL, implement shell + manifest: viewport/theme-color metas,
+- [x] **Step 3:** Run → FAIL, implement shell + manifest: viewport/theme-color metas,
   `display: "standalone"`, `name: "Route Guide"`, `short_name: "Routes"`, `orientation:
   "portrait"`, icons array.
-- [ ] **Step 4:** Run → PASS. Installability verified at the Task-7 gate (Chrome install audit on
+- [x] **Step 4:** Run → PASS. Installability verified at the Task-7 gate (Chrome install audit on
   the HTTPS origin).
-- [ ] **Step 5: Commit** — `feat: PWA app shell, manifest, generated icons (all referenced)`
+- [x] **Step 5: Commit** — `feat: PWA app shell, manifest, generated icons (all referenced)`
 
 ### Task 3: Storage + sync engine (pure core) — the data-integrity task
 
