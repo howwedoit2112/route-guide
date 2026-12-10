@@ -41,7 +41,15 @@ export function blobKeysForPhoto(photo) {
   ];
 }
 
-const isDeleted = (row) => row && row.deleted === 1;
+/**
+ * The ONE tombstone predicate (Task 5 review, M4): tombstoned rows stay in the
+ * `/api/sync` snapshot forever with `deleted` as the INT 1 — never a boolean.
+ * `deleted: true` or `"1"` is NOT a tombstone, and treating it as one would
+ * hide a live farm from the list.
+ */
+export function isDeleted(row) {
+  return Boolean(row) && row.deleted === 1;
+}
 
 /**
  * Merge a fresh snapshot into the local copy.

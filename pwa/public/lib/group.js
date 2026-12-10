@@ -5,6 +5,8 @@
 // (not-yet-uploaded) photo must be flagged so a card never implies the server
 // already has it.
 
+import { isDeleted } from './sync-merge.js';
+
 const sortKey = (photo) => (photo.id === null || photo.id === undefined ? Infinity : photo.id);
 
 /** groupPhotos(stops, photos) -> {byStop, counts, pendingByStop, pending} */
@@ -21,7 +23,7 @@ export function groupPhotos(stops = [], photos = []) {
   }
 
   for (const photo of photos) {
-    if (!photo || photo.deleted === 1) continue;
+    if (isDeleted(photo)) continue;
     if (!Object.prototype.hasOwnProperty.call(byStop, photo.stop_id)) continue; // orphan
 
     const isPending = photo.pending === true || photo.id === null || photo.id === undefined;

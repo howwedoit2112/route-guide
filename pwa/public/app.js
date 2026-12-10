@@ -2,9 +2,14 @@
 //
 // Reads render from IndexedDB only; the network is used for sync/download.
 // Every status/queue/order decision comes from `lib/` (pure + node-tested):
-//   mergeBundle -> transact      planDownloads -> blob fetches
+//   mergeBundle -> transact      planDownloads/runDownloads -> blob fetches
 //   orderStops / groupPhotos     syncBarState -> the bar
 //   applyPatchResult / classify  errorMessage -> BOTH error envelopes
+//   signOutConfirm               isDeleted  -> tombstones are ints, once
+//
+// This file is glue: it owns DOM wiring, IndexedDB calls and the injected
+// transports. It must not re-state a decision table a lib module already owns
+// (Task 5 review M1/M2/M4/M5 — pinned by pwa/tests/app-wiring.test.js).
 //
 // Previews are canvases, not blob: URLs: the static mount's CSP is
 // `default-src 'self'`, which blocks `img src="blob:…"` — decoding the stored
@@ -20,12 +25,20 @@ import {
   putRecord,
   transact,
 } from './idb.js';
-import { blobKeysForPhoto, mergeBundle, photoKey } from './lib/sync-merge.js';
+import { blobKeysForPhoto, isDeleted, mergeBundle, photoKey } from './lib/sync-merge.js';
 import { orderStops } from './lib/order.js';
-import { incompleteLabel, planDownloads } from './lib/plan.js';
+import { incompleteLabel, isQuotaError, planDownloads, runDownloads } from './lib/plan.js';
 import { groupPhotos } from './lib/group.js';
 import { SYNCBAR_INITIAL, syncBarState } from './lib/syncbar.js';
-import { readyItems, sanitizeQueue } from './lib/queue.js';
+import {
+  ACTIONS,
+  MAX_BACKOFF_MS,
+  classifyResult,
+  nextAttemptAt,
+  readyItems,
+  sanitizeQueue,
+  signOutConfirm,
+} from './lib/queue.js';
 import { applyPatchResult } from './lib/patch.js';
 import { errorMessage } from './lib/errors.js';
 import {
@@ -63,18 +76,12 @@ const state = {
   captureInputs: null,
   saveStatus: '',
   retryTimer: null,
+  pullTimer: null,
+  pullAttempts: 0,
 };
 
 const nowIso = () => new Date().toISOString();
 const mb = (bytes) => Math.round((Number(bytes) / 1048576) * 10) / 10;
-
-function isQuotaError(error) {
-  return Boolean(error) && (
-    error.name === 'QuotaExceededError'
-    || error.name === 'NS_ERROR_DOM_QUOTA_REACHED'
-    || /quota/i.test(String(error.message || ''))
-  );
-}
 
 function uuid() {
   try {
@@ -186,7 +193,7 @@ async function persistPushedQueue(attemptedIds, remaining) {
 }
 
 function liveStops() {
-  return state.bundle.stops.filter((stop) => stop.deleted !== 1);
+  return state.bundle.stops.filter((stop) => !isDeleted(stop));
 }
 
 function indexes() {
@@ -319,7 +326,7 @@ async function findPhotoBlob(photo) {
 }
 
 async function openDetail(stopId, { keepStatus = false } = {}) {
-  const stop = state.bundle.stops.find((row) => row.id === stopId && row.deleted !== 1);
+  const stop = state.bundle.stops.find((row) => row.id === stopId && !isDeleted(row));
   if (!stop) {
     await showStops();
     return;
@@ -448,8 +455,21 @@ async function afterLogin() {
 }
 
 async function logout() {
+  const queued = state.bundle && Array.isArray(state.bundle.queue) ? state.bundle.queue.length : 0;
+  const warning = signOutConfirm(queued);
+  if (warning && !window.confirm(warning)) return;
+
   const token = state.token;
   state.token = null;
+  if (state.retryTimer) {
+    clearTimeout(state.retryTimer);
+    state.retryTimer = null;
+  }
+  if (state.pullTimer) {
+    clearTimeout(state.pullTimer);
+    state.pullTimer = null;
+  }
+  state.pullAttempts = 0;
   try {
     if (token) await api('/api/logout', { method: 'POST', token });
   } catch {
@@ -527,12 +547,13 @@ async function startDownload() {
   renderDownload(state.ui, { busy: true, status: 'Fetching the route…', done: 0, total: 0 });
   try {
     const res = await api('/api/sync');
-    if (res.status === 401) {
-      dispatch({ type: 'pause', message: 'session expired — sign in again' });
+    const verdict = classifyResult(res.status, res.body, res.headers);
+    if (verdict.action === ACTIONS.SESSION) {
+      dispatch({ type: 'pause', message: verdict.message });
       renderDownload(state.ui, { status: 'Session expired.', message: errorMessage(401, res.body) });
       return;
     }
-    if (res.status !== 200) {
+    if (verdict.action !== ACTIONS.SUCCESS) {
       renderDownload(state.ui, {
         status: 'Could not download the route.',
         message: errorMessage(res.status, res.body),
@@ -550,59 +571,42 @@ async function startDownload() {
     );
     const total = plan.total;
     let done = plan.stored;
-    let skipped = 0;
-    let failed = 0;
-    let quotaError = false;
-    let sessionExpired = false;
 
-    renderDownload(state.ui, {
+    const showProgress = () => renderDownload(state.ui, {
       busy: true,
       status: `Saving map thumbnails and photos (${done} of ${total})…`,
       done,
       total,
     });
+    showProgress();
 
-    for (const entry of plan.urls) {
-      let response;
-      try {
-        response = await fetch(entry.url, { headers: { Authorization: `Bearer ${state.token}` } });
-      } catch {
-        failed += 1;
-        continue;
-      }
+    // The download decision table (stored / skipped tile / session / failed)
+    // lives in lib/plan.runDownloads and ONLY there (M2); these two hooks are
+    // the whole shell-side contribution: the authenticated fetch, the IDB write.
+    const transport = async (url) => {
+      const response = await fetch(url, { headers: { Authorization: `Bearer ${state.token}` } });
+      if (response.status === 200) return { status: 200, response };
+      const parsed = await readJson(response);
+      return {
+        status: response.status,
+        body: parsed.body,
+        headers: parsed.headers,
+        response,
+      };
+    };
+    const store = async (entry, result) => {
+      const blob = await result.response.blob();
+      await putRecord(state.db, STORE.BLOBS, { blobId: entry.blobId, blob });
+    };
+    const onEntry = (entry, outcome) => {
+      if (outcome.kind === 'stored') done += 1;
+      showProgress();
+    };
 
-      if (response.status === 200) {
-        const blob = await response.blob();
-        try {
-          await putRecord(state.db, STORE.BLOBS, { blobId: entry.blobId, blob });
-          done += 1;
-        } catch (error) {
-          if (isQuotaError(error)) {
-            quotaError = true;
-            break;
-          }
-          failed += 1;
-        }
-      } else if (response.status === 401) {
-        sessionExpired = true;
-        break;
-      } else {
-        const parsed = await readJson(response);
-        if (response.status === 502 && parsed.body && parsed.body.error === 'tile_fetch_failed') {
-          skipped += 1; // a missing OSM tile must not abort the download
-        } else {
-          failed += 1;
-        }
-      }
-      renderDownload(state.ui, {
-        busy: true,
-        status: `Saving map thumbnails and photos (${done} of ${total})…`,
-        done,
-        total,
-      });
-    }
+    const result = await runDownloads(plan, transport, { store, onEntry });
+    done = plan.stored + result.stored.length;
 
-    if (sessionExpired) {
+    if (result.aborted === 'session') {
       dispatch({ type: 'pause', message: 'session expired — sign in again' });
       renderDownload(state.ui, {
         status: `Session expired at ${done} of ${total}.`,
@@ -612,7 +616,7 @@ async function startDownload() {
       return;
     }
 
-    if (quotaError) {
+    if (result.aborted === 'quota') {
       const nowEstimate = await estimateSpace();
       const free = nowEstimate && nowEstimate.quota
         ? ` About ${mb(Math.max(0, nowEstimate.quota - nowEstimate.usage))} MB free.`
@@ -625,6 +629,8 @@ async function startDownload() {
       return;
     }
 
+    const skipped = result.skipped.length;
+    const failed = result.failed.length;
     const incomplete = incompleteLabel(done, total);
     const notes = [
       skipped ? `${skipped} map thumbnail${skipped === 1 ? '' : 's'} unavailable` : null,
@@ -826,13 +832,26 @@ async function syncAll({ pull = true, push = true } = {}) {
   try {
     if (pull) {
       const res = await api('/api/sync');
-      if (res.status === 401) {
+      const verdict = classifyResult(res.status, res.body, res.headers);
+      if (verdict.action === ACTIONS.SESSION) {
         dispatch({ type: 'pause', message: errorMessage(401, res.body) });
         return;
       }
-      if (res.status !== 200) {
+      if (verdict.action === ACTIONS.RETRY) {
+        // 429 / 5xx / no answer: a pull is retryable, so back off instead of
+        // painting a terminal error (Task 5 review M5).
+        dispatch({ type: 'sync-fail', message: verdict.message });
+        schedulePullRetry(verdict);
+        return;
+      }
+      if (verdict.action !== ACTIONS.SUCCESS) {
         dispatch({ type: 'sync-fail', message: errorMessage(res.status, res.body) });
         return;
+      }
+      state.pullAttempts = 0;
+      if (state.pullTimer) {
+        clearTimeout(state.pullTimer);
+        state.pullTimer = null;
       }
       await pullOnce(res.body);
       await markSynced();
@@ -848,6 +867,7 @@ async function syncAll({ pull = true, push = true } = {}) {
         ? 'offline — showing what is saved on this device'
         : 'sync failed — will retry',
     });
+    schedulePullRetry();
   } finally {
     state.syncing = false;
     if (state.ui) renderSyncBar(state.ui, state.bar);
@@ -867,7 +887,7 @@ function scheduleRetry() {
     .map((item) => Number(item.nextAttemptAt))
     .filter((value) => Number.isFinite(value));
   if (times.length === 0) return;
-  const delay = Math.min(Math.max(0, Math.min(...times) - Date.now()), 300_000);
+  const delay = Math.min(Math.max(0, Math.min(...times) - Date.now()), MAX_BACKOFF_MS);
   if (delay <= 0) {
     pushQueue().then(refreshScreen).catch(() => {});
     return;
@@ -876,6 +896,31 @@ function scheduleRetry() {
     state.retryTimer = null;
     pushQueue().then(refreshScreen).catch(() => {});
   }, Math.max(1000, delay));
+}
+
+/**
+ * schedulePullRetry(verdict) — back off a failed /api/sync pull.
+ *
+ * Same monotonic ladder the queue uses (lib/queue.nextAttemptAt, capped by
+ * MAX_BACKOFF_MS), honouring Retry-After when the server sent one. One timer:
+ * a newer failure replaces the pending attempt instead of stacking them.
+ */
+function schedulePullRetry(verdict = {}) {
+  if (!state.token) return;
+  if (state.pullTimer) {
+    clearTimeout(state.pullTimer);
+    state.pullTimer = null;
+  }
+  const attempts = (state.pullAttempts || 0) + 1;
+  state.pullAttempts = attempts;
+  const at = verdict && verdict.retryAfterMs != null
+    ? Date.now() + verdict.retryAfterMs
+    : nextAttemptAt(attempts, Date.now(), { maxMs: MAX_BACKOFF_MS });
+  const delay = Math.min(Math.max(1000, at - Date.now()), MAX_BACKOFF_MS);
+  state.pullTimer = setTimeout(() => {
+    state.pullTimer = null;
+    syncAll().catch(() => {});
+  }, delay);
 }
 
 // ------------------------------------------------------------------ edit ----

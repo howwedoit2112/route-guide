@@ -25,7 +25,8 @@ export const ACTIONS = Object.freeze({
   SESSION: 'session',
 });
 
-const MAX_BACKOFF_MS = 300_000;
+/** Retry cap shared with the shell (app.js) — one number, not two. */
+export const MAX_BACKOFF_MS = 300_000;
 const BASE_BACKOFF_MS = 1_000;
 
 function headerValue(headers, name) {
@@ -223,6 +224,19 @@ export function readyItems(queue = [], now = Date.now()) {
     const at = Number(item.nextAttemptAt);
     return !Number.isFinite(at) || at <= now;
   });
+}
+
+/**
+ * signOutConfirm(pending) -> message | null
+ *
+ * Sign-out clears EVERY local row (the shared-tablet threat, M8), so one tap
+ * must not silently discard queued edits/photos. This is the tested decision
+ * (Task 5 review, M3); the shell only supplies `window.confirm`.
+ */
+export function signOutConfirm(pending) {
+  const count = Number(pending);
+  if (!Number.isFinite(count) || count <= 0) return null;
+  return `Sign out and discard ${count} unsynced item${count === 1 ? '' : 's'}? They are only on this device.`;
 }
 
 /**

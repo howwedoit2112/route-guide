@@ -17,6 +17,7 @@ import {
   mergeBundle,
   photoKey,
   blobKeysForPhoto,
+  isDeleted,
   STOP_STORE,
 } from '../public/lib/sync-merge.js';
 
@@ -245,4 +246,33 @@ test('blobKeysForPhoto covers server ids and optimistic rows', () => {
     'photo:uuid:u1:full',
     'photo:uuid:u1:thumb',
   ]);
+});
+
+// --- Task 6 STEP 0 (Task 5 review M4): ONE tombstone predicate -------------
+
+test('isDeleted accepts ONLY the int 1 — tombstones are never booleans', () => {
+  assert.equal(isDeleted({ deleted: 1 }), true);
+  assert.equal(isDeleted({ deleted: 0 }), false);
+  assert.equal(isDeleted({ deleted: true }), false, 'a boolean true is not the server contract');
+  assert.equal(isDeleted({ deleted: '1' }), false, 'a string is not the server contract');
+  assert.equal(isDeleted({}), false);
+  assert.equal(isDeleted(null), false);
+  assert.equal(isDeleted(undefined), false);
+});
+
+test('the tombstone rule is single-sourced: plan/group/app import isDeleted from here', () => {
+  const publicDir = path.join(HERE, '..', 'public');
+  const sources = {
+    'app.js': readFileSync(path.join(publicDir, 'app.js'), 'utf8'),
+    'lib/plan.js': readFileSync(path.join(publicDir, 'lib', 'plan.js'), 'utf8'),
+    'lib/group.js': readFileSync(path.join(publicDir, 'lib', 'group.js'), 'utf8'),
+  };
+  for (const [name, source] of Object.entries(sources)) {
+    assert.match(source, /import \{[^}]*\bisDeleted\b/, `${name} must import isDeleted`);
+    assert.doesNotMatch(
+      source,
+      /deleted\s*[!=]==?\s*1\b/,
+      `${name} re-states the tombstone comparison instead of using isDeleted`,
+    );
+  }
 });

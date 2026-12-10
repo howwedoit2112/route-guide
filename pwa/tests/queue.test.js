@@ -13,6 +13,8 @@ import {
   nextAttemptAt,
   sanitizeQueue,
   processQueue,
+  signOutConfirm,
+  MAX_BACKOFF_MS,
 } from '../public/lib/queue.js';
 
 const NOW = 1_800_000_000_000;
@@ -197,4 +199,26 @@ test('readyItems never attempts an item before its stored nextAttemptAt (survive
   assert.equal(records[1].nextAttemptAt, now + 1, 'the records are not mutated');
   assert.equal(readyItems(records, now + 1).map((item) => item.id).includes('b'), true);
   assert.deepEqual(readyItems(null), []);
+});
+
+// --- Task 6 STEP 0 (Task 5 review M3 + nit 1) ------------------------------
+
+test('sign-out asks first when the queue is not empty (tested decision, not a string in the shell)', () => {
+  assert.equal(signOutConfirm(0), null, 'an empty queue signs out without a prompt');
+  assert.equal(signOutConfirm(null), null);
+  assert.equal(signOutConfirm(undefined), null);
+  assert.equal(signOutConfirm('nope'), null);
+
+  const one = signOutConfirm(1);
+  assert.match(one, /1 unsynced item\b/);
+  assert.match(one, /discard/);
+
+  const many = signOutConfirm(3);
+  assert.match(many, /3 unsynced items/);
+  assert.notEqual(one, many);
+});
+
+test('the retry cap is exported once, so the shell has no second 300_000 literal', () => {
+  assert.equal(MAX_BACKOFF_MS, 300_000);
+  assert.equal(nextAttemptAt(50, NOW), NOW + MAX_BACKOFF_MS, 'the ladder saturates at the cap');
 });

@@ -110,3 +110,77 @@ test('incomplete counting reads "N of M" and disappears when whole', () => {
   assert.equal(incompleteLabel(0, 9), 'incomplete — 0 of 9');
   assert.equal(incompleteLabel(9, 9), null);
 });
+
+// --- Task 6 STEP 0 (Task 5 review M2): runDownloads is the SHIPPED table ----
+// app.js used to keep a hand-written second copy of these decisions.
+
+test('the store hook persists every 200 and progress fires once per entry', async () => {
+  const plan = planDownloads(bundle, []);
+  const stored = [];
+  const seen = [];
+  const transport = async (url) => ({ status: 200, url, response: { blob: () => url } });
+
+  const result = await runDownloads(plan, transport, {
+    store: async (entry, res) => { stored.push([entry.blobId, res.response.blob()]); },
+    onEntry: (entry, outcome) => { seen.push(outcome.kind); },
+  });
+
+  assert.equal(stored.length, plan.urls.length, 'every 200 body is written through the store hook');
+  assert.equal(stored[0][1], plan.urls[0].url, 'the hook receives the response the transport returned');
+  assert.equal(result.stored.length, plan.urls.length);
+  assert.deepEqual(new Set(seen), new Set(['stored']), 'progress reports the outcome kind');
+  assert.equal(seen.length, plan.urls.length);
+});
+
+test('a quota error aborts the run where it stopped — never grinds on to the end', async () => {
+  const plan = planDownloads(bundle, []);
+  assert.ok(plan.urls.length > 2);
+  let writes = 0;
+  const kinds = [];
+  const quota = Object.assign(new Error('quota exceeded'), { name: 'QuotaExceededError' });
+
+  const result = await runDownloads(
+    plan,
+    async () => ({ status: 200, response: {} }),
+    {
+      store: async () => {
+        writes += 1;
+        if (writes === 2) throw quota;
+      },
+      onEntry: (entry, outcome) => kinds.push(outcome.kind),
+    },
+  );
+
+  assert.equal(result.aborted, 'quota');
+  assert.equal(result.quotaError, quota, 'the estimate UI gets the real error');
+  assert.equal(result.stored.length, 1, 'the entry before the failure is kept');
+  assert.equal(result.failed.length, 0, 'a full disk is not a failed download');
+  assert.equal(writes, 2, 'the run stops at the failing write — it does not retry the rest');
+  assert.equal(kinds.at(-1), 'quota');
+});
+
+test('a 401 is the session class — the run stops instead of recording failures', async () => {
+  const plan = planDownloads(bundle, []);
+  let calls = 0;
+  const result = await runDownloads(plan, async () => {
+    calls += 1;
+    if (calls === 2) return { status: 401, body: { detail: 'Not authenticated' } };
+    return { status: 200 };
+  });
+
+  assert.equal(result.aborted, 'session');
+  assert.equal(result.stored.length, 1);
+  assert.equal(result.failed.length, 0, 'a re-login fetches these; they are not failures');
+  assert.equal(calls, 2, 'the loop breaks at the 401');
+});
+
+test('a throwing progress hook cannot break a download', async () => {
+  const plan = planDownloads(bundle, []);
+  const result = await runDownloads(
+    plan,
+    async () => ({ status: 200 }),
+    { onEntry: () => { throw new Error('renderer exploded'); } },
+  );
+  assert.equal(result.stored.length, plan.urls.length);
+  assert.equal(result.failed.length, 0);
+});
