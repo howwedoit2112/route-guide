@@ -357,6 +357,8 @@ picker in v1). Vanilla DOM, one CSS file, ≥44 px targets.
 
 ### Task 6: Service worker
 
+**Status: COMPLETE 2026-12-10 — commits `04abf4d` (STEP 0: runDownloads is the SHIPPED table via {store,onEntry} — the hand-written 502 copy deleted from app.js; sync-pull through classifyResult; isDeleted single-sourced int-1-only; signOutConfirm tested; app-wiring grep tests; MAX_BACKOFF_MS) + `0e82f83` (sw.js 110 lines: VERSION→versioned cache, install addAll of 21 URLs = shell refs + all 14 graph-walked modules, activate prunes older shells + clients.claim, /api bypassed BEFORE any cache, shell cache-first w/ honest 503, no skipWaiting, import-free M10; sw.test.js 10 tests incl. a vm harness executing the REAL sw.js with stub globals — 5 /api shapes never respondWith, pre-seeded /api/sync cache entry never served; app.js feature-detected registration + driver-tapped update banner). Review APPROVED (0/0/3 Minor/2 nits) — mutants **12/12 KILLED**, import graph independently re-derived exact both ways, live 21/21 → 200 with correct MIME. node **156/156**, pytest **114**. Minors (503 branch untested, quote-sensitive precache parser, report wording) → micro-fix round. Deviations #1–#5 ALL ACCEPT.**
+
 **Files:** `pwa/public/sw.js`; modify `app.js` (registration + update banner).
 
 **Interfaces:** `sw.js` with a `VERSION` constant; install precaches the shell list; activate prunes
@@ -366,13 +368,13 @@ Update flow: new VERSION detected → banner "Reload for update" (conservative; 
 loops). `sw.js` stays import-free (globals only) so `node --check`'s classic-script parse is valid —
 noted in the test file (M10).
 
-- [ ] **Step 1: Failing test** `pwa/tests/sw.test.js`: `sw.js` parses (`node --check`); **two-way
+- [x] **Step 1: Failing test** `pwa/tests/sw.test.js`: `sw.js` parses (`node --check`); **two-way
   diff** — every `src`/`href` in `index.html` is in the precache list AND every precache URL exists
   on disk (a renamed import = offline shell loads, then a blank screen; M12); fetch-handler source
   bypasses `/api/`; VERSION present and bump-detectable.
-- [ ] **Step 2:** Run → FAIL, implement, Run → PASS (`node --test "pwa/tests/*.test.js"` — quoted;
+- [x] **Step 2:** Run → FAIL, implement, Run → PASS (`node --test "pwa/tests/*.test.js"` — quoted;
   preflight issue 3). Server suite untouched at **114** (no server changes).
-- [ ] **Step 3: Commit** — `feat: service worker — versioned shell precache, /api bypass, conservative updates`
+- [x] **Step 3: Commit** — `feat: service worker — versioned shell precache, /api bypass, conservative updates`
 
 ### Task 7: Device gate (mandatory before any shipping claim)
 
