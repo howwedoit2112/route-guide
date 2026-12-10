@@ -1,0 +1,9 @@
+{
+  "name": "Route Guide",
+  "short_name": "Routes",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#1a1a1a",
+  "icons": []
+}

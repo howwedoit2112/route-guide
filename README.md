@@ -256,8 +256,9 @@ What works today, and what does not:
 - The whole driver flow over the public URL: `POST /api/register` (201) →
   `POST /api/login` (200, returns `token`) → `GET /api/sync` (200, `me` block with
   `role:"driver"`). Proven end-to-end through the tunnel with a throwaway driver.
-- **`GET /` answers 404** `{"detail":"Not Found"}`. v1 has no static mount and no
-  app UI — that arrives with the PWA plan. **"health is 200" is not "v1 shipped".**
+- **`GET /` serves a placeholder** at the API origin (`pwa/public/index.html`): the
+  static mount exists, but the app shell lands in Task 2 and the working UI follows in
+  Task 5. **"health is 200" is not "v1 shipped".**
 - `/docs` and `/openapi.json` are reachable through the tunnel too (FastAPI's
   default). Harmless for now, but it is public API surface; the PWA plan should
   decide whether to disable them.

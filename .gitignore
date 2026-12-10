@@ -5,3 +5,5 @@ server/data/
 FIRST-LOGINS.txt
 .pytest_cache/
 .superpowers/
+pwa/dist/
+pwa/keystore/

@@ -10,6 +10,7 @@ used in that same thread".
 
 import hmac
 import logging
+import mimetypes
 import os
 import sqlite3
 from contextlib import asynccontextmanager
@@ -18,6 +19,7 @@ from typing import Any
 
 from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 
 from app import auth, db, geo, logic, mapthumb, nas_mirror, photos
 
@@ -756,6 +758,47 @@ def create_app(db_path: str, mirror_target: str | None = None) -> FastAPI:
         else:
             state.record_failure(result.get("error") or "mirror failed")
         return result
+
+    # --- PWA public root (Task 1) ----------------------------------------
+    # Pin I5: the served root is `pwa/public` — shipping files only. Mounting
+    # `pwa/` would publish tests/, tools/, keystore/ and APKs on the live
+    # hostname (C1); `test_repo_tree_not_served` is the tripwire.
+    #
+    # Absolute path, never cwd-relative: the launcher runs with cwd=server/,
+    # so a relative "pwa" would resolve to server/pwa and raise.
+    mimetypes.add_type("application/manifest+json", ".webmanifest")  # M1: native on 3.14.9; insurance only
+    pwa_root = Path(
+        os.environ.get("ROUTE_GUIDE_PWA") or Path(__file__).parents[2] / "pwa" / "public"
+    )
+    pwa_mounted = pwa_root.is_dir()
+    if pwa_mounted:
+        # Added AFTER every route: insertion-order precedence means /api/*,
+        # /docs and /openapi.json keep winning over the "/" catch-all.
+        app.mount("/", StaticFiles(directory=str(pwa_root), html=True), name="pwa")
+    else:
+        # Exists-guard (I5.1): check_dir=True would raise RuntimeError at
+        # IMPORT and kill the whole pytest suite (it imports app.main at
+        # module scope). Warn + skip; the API keeps serving.
+        logger.warning(
+            "PWA mount skipped: served root %s does not exist "
+            "(set ROUTE_GUIDE_PWA to override; API routes unaffected)", pwa_root,
+        )
+
+    _csp_exempt = ("/api", "/docs", "/redoc", "/openapi.json")
+
+    @app.middleware("http")
+    async def pwa_csp_guard(request: Request, call_next):
+        """CSP on mount-served responses only (security #6 XSS exfil control).
+
+        Swagger UI at /docs and the JSON API stay exempt so they keep working.
+        A missing static asset raises HTTPException inside the mount; that
+        404 is rendered by FastAPI's handler and carries no header, which is
+        fine — nothing is rendered from it.
+        """
+        response = await call_next(request)
+        if pwa_mounted and not request.url.path.startswith(_csp_exempt):
+            response.headers.setdefault("Content-Security-Policy", "default-src 'self'")
+        return response
 
     return app
 
