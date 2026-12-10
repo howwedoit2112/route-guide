@@ -180,3 +180,21 @@ test('sanitizeQueue drops torn and legacy records with a reason', () => {
   assert.equal(result.kept[0].fields.notes, 'keep me');
   assert.equal(sanitizeQueue(null).kept.length, 0);
 });
+
+test('readyItems never attempts an item before its stored nextAttemptAt (survives restart)', async () => {
+  const { readyItems } = await import('../public/lib/queue.js');
+  const now = 1_800_000_000_000;
+  const records = [
+    { id: 'a', nextAttemptAt: now - 1 },
+    { id: 'b', nextAttemptAt: now + 1 },
+    { id: 'c' },
+    { id: 'd', nextAttemptAt: String(now + 60_000) },
+    { id: 'e', nextAttemptAt: 'not-a-time' },
+  ];
+
+  const ready = readyItems(records, now).map((item) => item.id);
+  assert.deepEqual(ready, ['a', 'c', 'e']);
+  assert.equal(records[1].nextAttemptAt, now + 1, 'the records are not mutated');
+  assert.equal(readyItems(records, now + 1).map((item) => item.id).includes('b'), true);
+  assert.deepEqual(readyItems(null), []);
+});

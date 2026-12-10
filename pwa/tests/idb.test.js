@@ -113,3 +113,31 @@ test('a failed transaction rejects instead of pretending success', async () => {
   tx.onerror();
   await assert.rejects(promise, /boom/);
 });
+
+test('getAllRecords reads every row of one store in a readonly transaction', async () => {
+  const { getAllRecords } = await import('../public/idb.js');
+  const calls = [];
+  const rows = [{ id: 1 }, { id: 2 }];
+  const request = {};
+  const db = {
+    transaction(names, mode) {
+      calls.push([names, mode]);
+      return {
+        objectStore(name) {
+          return {
+            getAll() {
+              calls.push(['getAll', name]);
+              queueMicrotask(() => request.onsuccess && request.onsuccess());
+              return request;
+            },
+          };
+        },
+      };
+    },
+  };
+  Object.defineProperty(request, 'result', { value: rows });
+
+  const result = await getAllRecords(db, STORE.STOPS);
+  assert.deepEqual(result, rows);
+  assert.deepEqual(calls, [[['stops'], 'readonly'], ['getAll', 'stops']]);
+});

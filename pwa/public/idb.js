@@ -63,6 +63,10 @@ export function getRecord(db, store, key) {
   return requestAsPromise(db.transaction([store], 'readonly').objectStore(store).get(key));
 }
 
+export function getAllRecords(db, store) {
+  return requestAsPromise(db.transaction([store], 'readonly').objectStore(store).getAll());
+}
+
 export function putRecord(db, store, value) {
   return requestAsPromise(
     db.transaction([store], 'readwrite').objectStore(store).put(value),

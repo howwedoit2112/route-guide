@@ -210,6 +210,22 @@ export function sanitizeQueue(records) {
 }
 
 /**
+ * readyItems(queue, now) -> items not in backoff.
+ *
+ * Scheduling is the caller's job (Task 3 minor #4): a stored `nextAttemptAt`
+ * in the future must never be retried early, even across an app restart. An
+ * absent/NaN time is ready; the function never mutates the records.
+ */
+export function readyItems(queue = [], now = Date.now()) {
+  if (!Array.isArray(queue)) return [];
+  return queue.filter((item) => {
+    if (!item || typeof item !== 'object') return false;
+    const at = Number(item.nextAttemptAt);
+    return !Number.isFinite(at) || at <= now;
+  });
+}
+
+/**
  * processQueue(queue, transport, {now}) — run the queue in order.
  *
  * `transport(item)` is the injectable fetch-like seam (tests never leave the

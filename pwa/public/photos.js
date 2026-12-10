@@ -162,11 +162,11 @@ export async function prepareImage(source, options = {}) {
  *
  * The optimistic row is keyed `uuid:<client_uuid>`; the adopted row is keyed
  * `id:<id>` (lib/sync-merge.js's photoKey is the single source of that shape).
- * The row swap is one step when the store offers `replacePhoto` (Task 5 binds
- * it to idb.js's `transact`, so delete+put commit atomically); otherwise it is
- * delete-then-put. The three read/write methods are REQUIRED — a partial store
- * once left TWO rows (get+put, no delete) or deleted a row and wrote nothing,
- * so a missing method now throws before anything is touched.
+ * The row swap is atomic when the store offers `replacePhoto` (Task 5 binds
+ * it to idb.js's `transact`, so delete+put commit in ONE transaction);
+ * otherwise it is delete-then-put. The three read/write methods are REQUIRED —
+ * a partial store once left TWO rows (get+put, no delete) or deleted a row and
+ * wrote nothing, so a missing method now throws before anything is touched.
  *
  * Local blobs follow the row (full + thumb) so a preview does not vanish while
  * the server thumb is still downloading. A blob move that throws (quota, a
