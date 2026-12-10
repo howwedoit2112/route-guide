@@ -33,15 +33,28 @@ from app import importer  # noqa: E402
 
 
 def _token(args) -> str:
+    env_token = os.environ.get("ROUTE_GUIDE_TOKEN", "").strip()
     if args.token_stdin:
+        if env_token:
+            print(
+                "note: --token-stdin given with ROUTE_GUIDE_TOKEN set; "
+                "the stdin token wins",
+                file=sys.stderr,
+            )
         if sys.stdin.isatty():
             print("paste the token, then Enter:", file=sys.stderr)
         token = sys.stdin.readline().strip()
-        if not token:
-            sys.exit("no token on stdin")
-        return token
+        if token:
+            return token
+        if env_token:
+            print(
+                "note: stdin was empty; falling back to ROUTE_GUIDE_TOKEN",
+                file=sys.stderr,
+            )
+            return env_token
+        sys.exit("no token on stdin, and ROUTE_GUIDE_TOKEN is not set")
 
-    token = os.environ.get("ROUTE_GUIDE_TOKEN", "").strip()
+    token = env_token
     if token:
         return token
 

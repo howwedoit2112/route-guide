@@ -9,6 +9,8 @@ The seed file is the in-repo canonical `seed/stops.csv` (9 rows x 12 columns).
 """
 
 from contextlib import nullcontext
+import csv
+import json
 from pathlib import Path
 
 import pytest
@@ -17,6 +19,12 @@ from app import importer
 
 SEED = Path(__file__).resolve().parents[2] / "seed" / "stops.csv"
 CODE = "601-13"
+
+
+def _seed_rows():
+    """The canonical seed rows, as the file itself holds them."""
+    with SEED.open(newline="", encoding="utf-8") as handle:
+        return list(csv.DictReader(handle))
 
 
 def _hdr(admin):
@@ -100,6 +108,9 @@ def test_commit_is_idempotent(api, admin, conn):
     assert second["created_locations"] == 0
     assert second["created_stops"] == 0
     assert len(second["skipped"]) == 9
+    # Every skip carries a reason (a null reason is a silent skip).
+    for skip in second["skipped"]:
+        assert isinstance(skip["reason"], str) and skip["reason"].strip(), skip
     assert _all_counts(conn) == before == {"routes": 1, "locations": 9, "stops": 9}
     full = _full(api, admin)
     assert len(full["locations"]) == 9
@@ -194,3 +205,114 @@ def test_approach_column_mapped(api, admin):
     by_kind = {stop["kind"]: stop for stop in stops}
     assert by_kind["yard"]["approach"] is None
     assert by_kind["delivery"]["approach"] is None
+
+
+# --- Review-round pins (Task 6 fixes M1/M2/m3/m1/m2) ----------------------
+
+
+def test_dedupe_normalization_locked(api, admin, tmp_path):
+    """The locked dedupe rule: casing/spacing variants must not re-create rows.
+
+    Imports the canonical seed, then a variant of the *same* rows with every
+    name UPPER-CASED and every address double-spaced (written to tmp; the seed
+    file is never touched). casefold + whitespace-collapse must make the second
+    import a no-op.
+    """
+    _import(api, admin)
+    assert len(_full(api, admin)["stops"]) == 9
+
+    rows = _seed_rows()
+    assert len(rows) == 9
+    variant = tmp_path / "stops-variant.csv"
+    with variant.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0].keys()))
+        writer.writeheader()
+        for row in rows:
+            row = dict(row)
+            row["name"] = row["name"].upper()
+            if row["address"]:
+                row["address"] = "  ".join(row["address"].split(" "))
+            writer.writerow(row)
+
+    second = importer.run("http://testserver", admin["token"], str(variant), False)
+
+    assert second["created_route"] is False
+    assert second["created_locations"] == 0
+    assert second["created_stops"] == 0
+    assert len(second["skipped"]) == 9
+    assert all(skip["reason"] for skip in second["skipped"])
+
+    # The normalization itself (probe table from the review).
+    assert importer._norm("Nor-Bert ") == importer._norm("  nor-bert")
+    assert importer._norm("A\tB") == importer._norm("a  b")
+    assert importer._norm("SHULER") == importer._norm("Shuler")
+    # Collapse only — it is not a space *remover*.
+    assert importer._norm("Al Hay") != importer._norm("AlHay")
+
+
+def test_coordinate_values_match_seed_csv(api, admin):
+    """Non-NULL coordinates equal the CSV's, per row (not merely "not None")."""
+    _import(api, admin)
+    stored = {loc["name"]: loc for loc in _full(api, admin)["locations"]}
+
+    expected = {
+        row["name"]: (float(row["lat"]), float(row["lon"]))
+        for row in _seed_rows()
+        if row["lat"].strip() and row["lon"].strip()
+    }
+    assert len(expected) == 6, sorted(expected)
+
+    for name, (lat, lon) in expected.items():
+        location = stored[name]
+        assert location["lat"] == lat, (name, location["lat"], lat)
+        assert location["lon"] == lon, (name, location["lon"], lon)
+
+    # Spot pairs named in the review: one `pin`, one `osm_approx`.
+    assert (stored["Powerline Jr."]["lat"], stored["Powerline Jr."]["lon"]) == (
+        41.473762,
+        -85.909933,
+    )
+    assert (stored["Nor-Bert"]["lat"], stored["Nor-Bert"]["lon"]) == (
+        41.4575143,
+        -86.1602165,
+    )
+
+
+def test_maps_link_values_match_seed_csv(api, admin):
+    """All nine maps_link values match their CSV row exactly (no crossing)."""
+    _import(api, admin)
+    stored = {
+        loc["name"]: loc["maps_link"] for loc in _full(api, admin)["locations"]
+    }
+    expected = {row["name"]: row["maps_link"].strip() for row in _seed_rows()}
+
+    assert len(expected) == 9
+    assert stored == expected
+
+
+@pytest.mark.parametrize("bad", ["nan", "inf", "overflow"])
+def test_non_finite_coord_rows_skipped(api, admin, conn, tmp_path, bad):
+    """NaN/inf cells are skipped with a reason — never stored in a REAL column."""
+    rows = _seed_rows()
+    for row in rows:
+        if row["name"] == "Powerline Jr.":
+            row["lat"] = bad
+    path = tmp_path / f"nonfinite-{bad}.csv"
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0].keys()))
+        writer.writeheader()
+        writer.writerows(rows)
+
+    result = importer.run("http://testserver", admin["token"], str(path), False)
+
+    skipped = [skip for skip in result["skipped"] if skip["name"] == "Powerline Jr."]
+    assert len(skipped) == 1, result["skipped"]
+    assert skipped[0]["reason"] and "lat" in skipped[0]["reason"], skipped[0]
+    assert result["created_locations"] == 8
+    assert result["created_stops"] == 8
+    assert _row_count(conn, "locations") == 8
+
+    full = _full(api, admin)
+    assert "Powerline Jr." not in {loc["name"] for loc in full["locations"]}
+    # Strict JSON: a stored NaN/inf would make this raise.
+    json.dumps(full, allow_nan=False)

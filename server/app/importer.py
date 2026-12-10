@@ -25,6 +25,7 @@ This module never prints the bearer token and never echoes it in an error.
 """
 
 import csv
+import math
 from contextlib import contextmanager
 
 import httpx
@@ -72,14 +73,22 @@ def _clean(value):
 
 
 def _coord(raw, field):
-    """`(value, reason)` for a coordinate: empty -> (None, None), never 0.0."""
+    """`(value, reason)` for a coordinate: empty -> (None, None), never 0.0.
+
+    Non-finite cells (`nan`, `inf`, `-inf`) are treated like any other invalid
+    coordinate: the row is skipped with a reason, so a NaN can never reach a
+    REAL column and poison `route_full`'s JSON for the PWA.
+    """
     text = _clean(raw)
     if text is None:
         return None, None
     try:
-        return float(text), None
+        value = float(text)
     except ValueError:
         return None, f"invalid {field} {text!r}"
+    if not math.isfinite(value):
+        return None, f"invalid {field} {text!r} (not finite)"
+    return value, None
 
 
 def compose_notes(county, notes):
