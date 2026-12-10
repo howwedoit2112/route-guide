@@ -237,12 +237,12 @@
   - `POST /api/resolve-link {url}` (**admin**) → the resolver dict (always 200; failures carry `kind:"error"`).
 
 **Steps:**
-- [ ] **Step 1:** Write `server/tests/fixtures_recorded_urls.py` with today's four real cases. Fixture values are the final URLs the resolver saw live on 2026-12-09 (g_ep/skid tracking blobs trimmed — the parser must ignore them; structural parts verbatim):
+- [x] **Step 1:** Write `server/tests/fixtures_recorded_urls.py` with today's four real cases. Fixture values are the final URLs the resolver saw live on 2026-12-09 (g_ep/skid tracking blobs trimmed — the parser must ignore them; structural parts verbatim):
   - **pin** (Powerline Jr.): `https://www.google.com/maps?q=41.473762,-85.909933&entry=gps&shorturl=1` → expect lat 41.473762, lon -85.909933
   - **place** (Nor-Bert): `https://www.google.com/maps/place/7081+1b+Rd,+Bremen,+IN+46506/data=!4m2!3m1!1s0x8816b38c9fd6398d:0x22d0f4f8b1b9306c!18m1!1e1` → expect address `7081 1b Rd, Bremen, IN 46506` and **no place_name** (first segment starts with a digit)
   - **place w/ name** (Shuler): `https://www.google.com/maps/place/Shuler+Dairy+Farms,+10823+Date+Rd,+Baroda,+MI+49101/data=!4m2!3m1!1s0x8810dec1c01007dd:0x58baede5280e0325!18m1!1e1` → expect place_name `Shuler Dairy Farms`, address `10823 Date Rd, Baroda, MI 49101`
   - **place w/ dash name** (Greenville plant): `https://www.google.com/maps/place/Foremost+Farms+USA+-+Greenville+Dairy+Campus,+Greenville,+MI+48838/data=!4m2!3m1!1s0x88188d03e70cac33:0x6dce53fb085576b!18m1!1e1` → expect place_name `Foremost Farms USA - Greenville Dairy Campus`
-- [ ] **Step 2: Write failing tests** `server/tests/test_resolver.py`:
+- [x] **Step 2: Write failing tests** `server/tests/test_resolver.py`:
   ```python
   def test_pin_parses_coords():            # fake fetch returns Powerline final URL -> kind=pin, lat/lon match
   def test_place_parses_address():         # Nor-Bert -> address matches exactly, place_name is None
@@ -256,9 +256,9 @@
   def test_redirect_to_lan_host_rejected():# fake fetch chain: allowed host 302s to http://192.168.50.28:5432/ -> kind=error, second hop never fetched
   def test_substring_host_rejected():      # 'https://maps.app.goo.gl.evil.tld/' and 'https://evil-google.com/' -> reject
   ```
-- [ ] **Step 3:** Run → FAIL.
-- [ ] **Step 4:** Implement `geo.py` + `POST /api/resolve-link`.
-- [ ] **Step 5:** Run → PASS. **Step 6: Commit** — `feat: maps link resolver (pin/place/dir/error) with SSRF guard`
+- [x] **Step 3:** Run → FAIL.
+- [x] **Step 4:** Implement `geo.py` + `POST /api/resolve-link`.
+- [x] **Step 5:** Run → PASS. **Step 6: Commit** — `feat: maps link resolver (pin/place/dir/error) with SSRF guard`
 
 ---
 
