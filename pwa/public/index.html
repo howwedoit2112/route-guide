@@ -2,12 +2,50 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Route Guide</title>
+  <meta name="description" content="Offline-first milk haul route guide.">
+  <meta name="theme-color" content="#1a1a1a">
   <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+  <link rel="icon" type="image/png" sizes="512x512" href="/icons/icon-512.png">
+  <!-- Maskable art is manifest-only for install; linking it too keeps every
+       generated icon referenced (M11) and gives 512px-capable favicons. -->
+  <link rel="icon" type="image/png" sizes="512x512" href="/icons/icon-maskable-512.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon-180.png">
 </head>
 <body>
-  <h1>Route Guide</h1>
-  <p>Placeholder — the app shell lands in Task 2; working UI follows in Task 5.</p>
+  <header id="app-header">
+    <h1 id="app-title">Route Guide</h1>
+    <!-- Sync bar: last sync, pending count, online/offline/paused, persistence
+         status. Task 5 renders it from syncBarState(); empty until then. -->
+    <div id="syncbar" role="status" aria-live="polite" hidden></div>
+  </header>
+
+  <main id="main">
+    <!-- Task 5 shows exactly one screen at a time and fills it. Skeleton only:
+         no logic, no data, no claims. -->
+    <section id="screen-login" class="screen" aria-labelledby="screen-login-title" hidden>
+      <h2 id="screen-login-title">Sign in</h2>
+    </section>
+
+    <section id="screen-download" class="screen" aria-labelledby="screen-download-title" hidden>
+      <h2 id="screen-download-title">Download for offline</h2>
+    </section>
+
+    <section id="screen-stops" class="screen" aria-labelledby="screen-stops-title" hidden>
+      <h2 id="screen-stops-title">Stops</h2>
+    </section>
+
+    <section id="screen-detail" class="screen" aria-labelledby="screen-detail-title" hidden>
+      <h2 id="screen-detail-title">Stop</h2>
+    </section>
+  </main>
+
+  <p id="offline-banner" role="alert" hidden>Offline — showing what is saved on this device.</p>
+
+  <noscript>
+    <p>Route Guide needs JavaScript: it reads the route from storage on the device.</p>
+  </noscript>
 </body>
 </html>
