@@ -160,17 +160,30 @@ def test_csp_header_on_static_only(client):
     bundles from a CDN) stay CSP-free, while `/apifoo` — not under `/api` — must
     carry the header. That near-miss pins the segment-boundary rule: a bare
     string-prefix match would silently exempt every `/api*` file.
+
+    Cache-Control rides the SAME surface: the shell is served from disk, so a
+    stale `/ui.js` held by a browser/edge after a deploy keeps a broken app
+    alive. `no-cache` forces revalidation (cheap ETag 304 at the local origin);
+    the JSON API keeps whatever caching semantics it owns (none — header
+    absent), and `/`/`/sw.js`/`/ui.js` must all say `no-cache`.
     """
     static = client.get("/")
     assert static.headers["content-security-policy"] == "default-src 'self'"
+
+    for path in ("/", "/sw.js", "/ui.js"):
+        resp = client.get(path)
+        assert resp.status_code == 200, path
+        assert resp.headers.get("cache-control") == "no-cache", path
 
     for path in ("/api/health", "/docs", "/redoc", "/openapi.json"):
         resp = client.get(path)
         assert resp.status_code == 200, path
         assert "content-security-policy" not in resp.headers, path
+        assert "cache-control" not in resp.headers, path
 
     # No such file — 404 rendered through the mount — but still static-mount
     # territory, so the header must ride it.
     near_miss = client.get("/apifoo")
     assert near_miss.status_code == 404
     assert near_miss.headers["content-security-policy"] == "default-src 'self'"
+    assert near_miss.headers.get("cache-control") == "no-cache"

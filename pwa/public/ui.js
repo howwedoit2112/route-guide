@@ -159,18 +159,22 @@ function buildDetail(doc, section) {
 }
 
 function buildUpdateBanner(doc) {
-  // Task 6: a new VERSION is installed and WAITING. The worker never calls
-  // skipWaiting; the driver taps this, the reload promotes the waiting worker.
+  // A new VERSION is installed and WAITING and this page is already controlled
+  // (app.js decides visibility). The worker never skips waiting by itself; the
+  // driver taps this, which messages the waiting worker, promotes it, and the
+  // page reloads once.
   const banner = el(doc, 'div', {
     className: 'update-banner',
     attrs: { id: 'update-banner', role: 'status', 'aria-live': 'polite' },
   });
   banner.hidden = true;
   const text = el(doc, 'span', { className: 'update-text', text: 'A new version is ready.' });
-  const button = button(doc, 'Reload for update', 'btn btn-small');
-  banner.append(text, button);
+  // NOT `const button = button(...)`: that shadows the helper in its own
+  // initializer (TDZ ReferenceError inside mountUi -> boot() never finishes).
+  const reload = button(doc, 'Reload for update', 'btn btn-small');
+  banner.append(text, reload);
   doc.body.append(banner);
-  return { banner, text, button };
+  return { banner, text, button: reload };
 }
 
 /** mountUi(doc) — fill the shell once; returns refs for the renderers. */
@@ -359,9 +363,10 @@ export function renderOfflineBanner(ui, { visible = false, text = null } = {}) {
 /**
  * renderUpdateBanner(ui, {visible}) — show/hide "Reload for update".
  *
- * Conservative by construction: this only makes the offer. The reload is the
- * driver's tap (app.js wires it), so a new worker activates on the next page
- * load instead of yanking the page out from under a half-typed note.
+ * Conservative by construction: this only makes the offer. The tap is the
+ * driver's (app.js wires it): it messages the waiting worker to skip waiting,
+ * the promoted worker fires `controllerchange`, and the page reloads ONCE. A
+ * half-typed note is never yanked by an automatic reload.
  */
 export function renderUpdateBanner(ui, { visible = false } = {}) {
   if (!ui.updateBanner) return;

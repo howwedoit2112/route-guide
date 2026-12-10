@@ -79,6 +79,9 @@ const state = {
   retryTimer: null,
   pullTimer: null,
   pullAttempts: 0,
+  swRegistration: null,
+  updateRequested: false,
+  reloading: false,
 };
 
 const nowIso = () => new Date().toISOString();
@@ -1034,21 +1037,58 @@ async function handleCapturedFile(file) {
 // ------------------------------------------------------------------ boot ----
 
 /**
+ * updateReady(registration) — the banner is honest only when BOTH hold: this
+ * page is already controlled (`navigator.serviceWorker.controller`) and a
+ * worker is actually WAITING. A first install has neither, so no spurious
+ * banner appears (device-gate finding 3).
+ */
+function updateReady(registration) {
+  return Boolean(
+    registration
+    && registration.waiting
+    && navigator.serviceWorker
+    && navigator.serviceWorker.controller,
+  );
+}
+
+function refreshUpdateBanner() {
+  if (!state.ui) return;
+  renderUpdateBanner(state.ui, { visible: updateReady(state.swRegistration) });
+}
+
+function requestUpdate() {
+  const registration = state.swRegistration;
+  if (!updateReady(registration)) return;
+  state.updateRequested = true;
+  registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+}
+
+function watchControllerChange() {
+  if (!('serviceWorker' in navigator)) return;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    // One-shot: only a driver-requested promotion reloads, and only once.
+    if (!state.updateRequested || state.reloading) return;
+    state.reloading = true;
+    window.location.reload();
+  });
+}
+
+/**
  * watchForUpdates(registration) — offer a new VERSION, never force it.
  *
- * sw.js never calls skipWaiting; a worker that reaches `installed` while this
- * page is still controlled is WAITING. The banner's "Reload for update" is the
- * only thing that promotes it (conservative: no auto-reload loop can eat a
- * half-typed note).
+ * "Reload for update" posts SKIP_WAITING to the waiting worker (the only
+ * skipWaiting path — it lives in sw.js); the promoted worker then fires
+ * `controllerchange` and the page reloads ONCE behind a loop guard
+ * (`state.reloading`). Nothing reloads on its own.
  */
 function watchForUpdates(registration) {
-  const offer = () => renderUpdateBanner(state.ui, { visible: true });
-  if (registration.waiting) offer(); // an update was already waiting at boot
+  state.swRegistration = registration;
+  refreshUpdateBanner(); // an update may already be waiting at boot
   registration.addEventListener('updatefound', () => {
     const installing = registration.installing;
     if (!installing) return;
     installing.addEventListener('statechange', () => {
-      if (installing.state === 'installed' && registration.waiting) offer();
+      if (installing.state === 'installed') refreshUpdateBanner();
     });
   });
 }
@@ -1056,6 +1096,7 @@ function watchForUpdates(registration) {
 /** Register /sw.js. Failure is honest and harmless: the app works online. */
 async function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
+  watchControllerChange(); // once, whatever happens to registration below
   try {
     const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
     watchForUpdates(registration);
@@ -1110,7 +1151,7 @@ function wireEvents() {
   window.addEventListener('offline', () => {
     dispatch({ type: 'offline' });
   });
-  ui.updateBanner.button.addEventListener('click', () => window.location.reload());
+  ui.updateBanner.button.addEventListener('click', requestUpdate);
 }
 
 async function boot() {

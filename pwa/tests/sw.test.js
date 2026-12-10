@@ -37,6 +37,20 @@ const ui = readFileSync(path.join(PUBLIC, 'ui.js'), 'utf8');
 
 const readPublic = (urlPath) => readFileSync(path.join(PUBLIC, urlPath.replace(/^\//, '')), 'utf8');
 
+/** Source slice between two markers (fails loudly if either has moved). */
+function slice(source, startMarker, endMarker) {
+  const start = source.indexOf(startMarker);
+  assert.ok(start >= 0, `source no longer contains ${startMarker}`);
+  const end = source.indexOf(endMarker, start + startMarker.length);
+  assert.ok(end > start, `source no longer contains ${endMarker} after ${startMarker}`);
+  return source.slice(start, end);
+}
+
+/** Comments never execute — code-shape assertions read code only. */
+function stripComments(source) {
+  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+}
+
 // ---------------------------------------------------------------- helpers ---
 
 /**
@@ -128,7 +142,6 @@ test('sw.js parses as a classic script (`node --check`; import-free by design, M
     'sw.js does not parse — a syntax error means NO service worker at all',
   );
   assert.doesNotMatch(sw, /^\s*(?:import|export)\s/m, 'sw.js must stay import/export-free (M10)');
-  assert.doesNotMatch(sw, /self\.skipWaiting\(/, 'the worker must never force activation (conservative)');
 });
 
 test('the precache parser ignores quote form and agrees with the engine\'s own PRECACHE', () => {
@@ -377,20 +390,131 @@ test('VERSION is present and the cache name is derived from it (bump-detectable)
   assert.equal(vm.runInContext('CACHE_PREFIX', context), 'route-guide-shell-');
 });
 
-// --------------------------------------------------------------- the shell --
+// --------------------------------------------------------- the update flow --
+//
+// The A10 device gate found the banner could not promote the waiting worker at
+// all: the tap only reloaded the controlled page, which leaves the new worker
+// WAITING forever (a new tab was the only way to activate it). The fix must be
+// FUNCTIONAL *and* conservative. Pinned in two styles, because they cover
+// different failure classes:
+//
+//   * the WORKER runs in the vm harness above and is exercised for real —
+//     posting {type:'SKIP_WAITING'} must promote it exactly once, and install
+//     must never promote itself;
+//   * app.js has no DOM in this suite, so the page side is bound by source
+//     shape (the no-innerhtml/shell style): the tap posts the message, a
+//     controllerchange reloads ONCE behind a guard, and the banner can only
+//     appear on a controlled page with a genuinely waiting worker.
 
-test('app.js registers the worker and offers "Reload for update" from the banner (no auto-reload)', () => {
+test('SKIP_WAITING promotes the waiting worker — exactly once, and nothing else does', async () => {
+  const h = await harness();
+  assert.equal(h.calls.skipWaiting, 0, 'a freshly evaluated worker must still be waiting');
+
+  h.handlers.message({ data: { type: 'SKIP_WAITING' } });
+  assert.equal(h.calls.skipWaiting, 1, "the driver's tap must ACTUALLY promote the waiting worker (A10)");
+
+  // Anything that is not the explicit message must leave it waiting: a stray
+  // message or a bare Event (no data) must never force activation.
+  h.handlers.message({ data: { type: 'something-else' } });
+  h.handlers.message({ data: null });
+  h.handlers.message({});
+  assert.equal(h.calls.skipWaiting, 1, 'only {type:"SKIP_WAITING"} promotes — no other message may');
+});
+
+test('install NEVER skips waiting — the message handler is the only skipWaiting path', async () => {
+  const h = await harness();
+  let pending = null;
+  h.handlers.install({ waitUntil: (promise) => { pending = promise; } });
+  await pending;
+  assert.equal(h.calls.skipWaiting, 0, 'install must leave the new worker WAITING (conservative)');
+
+  const code = stripComments(sw);
+  const callSites = [...code.matchAll(/\bself\.skipWaiting\s*\(/g)];
+  assert.equal(callSites.length, 1, `expected exactly ONE skipWaiting call site, found ${callSites.length}`);
+
+  const install = slice(sw, "addEventListener('install'", "addEventListener('activate'");
+  assert.ok(install.length > 0, 'sw.js has no install listener');
+  assert.doesNotMatch(stripComments(install), /skipWaiting/, 'the install handler must not promote itself');
+
+  const message = sw.slice(sw.indexOf("addEventListener('message'"));
+  assert.ok(message.length > 0, 'sw.js has no message listener — the reload tap would be a no-op (A10)');
+  assert.match(stripComments(message), /data\.type === 'SKIP_WAITING'/, 'the message handler gates on the exact type');
+  assert.match(stripComments(message), /self\.skipWaiting\(\)/, 'the message handler owns the single skipWaiting call site');
+});
+
+test('the reload button POSTS SKIP_WAITING to the waiting worker (the tap promotes, it does not just reload)', () => {
+  assert.match(
+    app,
+    /ui\.updateBanner\.button\.addEventListener\('click', requestUpdate\)/,
+    'the banner button must call requestUpdate — a bare location.reload() left v2 waiting forever (A10)',
+  );
+  assert.match(
+    app,
+    /registration\.waiting\.postMessage\(\{ type: 'SKIP_WAITING' \}\)/,
+    'requestUpdate must message the WAITING worker',
+  );
+
+  const requestUpdate = slice(app, 'function requestUpdate()', 'function watchControllerChange(');
+  assert.match(requestUpdate, /updateReady\(registration\)/, 'the tap must only act on a real waiting update');
+  assert.match(requestUpdate, /state\.updateRequested = true/, 'the page must remember it asked for this reload');
+  assert.doesNotMatch(requestUpdate, /location\.reload/, 'the tap alone must not reload — the promotion does');
+
+  assert.doesNotMatch(app, /\.skipWaiting\(/, 'the page must not force activation itself (conservative)');
+});
+
+test('controllerchange reloads ONCE, only after a driver request (loop guard)', () => {
+  const watcher = slice(app, 'function watchControllerChange()', 'function watchForUpdates(');
+  assert.match(watcher, /addEventListener\('controllerchange'/, 'the promoted worker must be observed');
+  assert.match(
+    watcher,
+    /if \(!state\.updateRequested \|\| state\.reloading\) return/,
+    'a first-install claim (no request) or a second event must not reload',
+  );
+
+  const guardAt = watcher.indexOf('state.reloading = true');
+  const reloadAt = watcher.indexOf('window.location.reload()');
+  assert.ok(guardAt >= 0, 'the one-shot flag must be set before the reload');
+  assert.ok(reloadAt > guardAt, 'the reload sits AFTER the guard');
+  assert.equal(watcher.match(/location\.reload\(/g).length, 1, 'exactly one reload — no loop');
+
+  const register = slice(app, 'async function registerServiceWorker()', 'function wireEvents()');
+  assert.match(register, /watchControllerChange\(\)/, 'the listener must be armed at boot');
+});
+
+test('the update banner needs a CONTROLLED page AND a waiting worker (no spurious first-install banner)', () => {
+  const ready = slice(app, 'function updateReady(registration)', 'function refreshUpdateBanner(');
+  assert.match(ready, /registration\s*&&\s*registration\.waiting/, 'a waiting worker is required');
+  assert.match(
+    ready,
+    /navigator\.serviceWorker\.controller/,
+    'a controller is required — on a first install there is none, so the banner must stay hidden',
+  );
+  assert.match(ready, /Boolean\(/, 'the predicate must be an explicit boolean');
+
+  const refresh = slice(app, 'function refreshUpdateBanner(', 'function requestUpdate(');
+  assert.match(
+    refresh,
+    /visible: updateReady\(state\.swRegistration\)/,
+    'visibility must be driven by that predicate — never offered unconditionally',
+  );
+  assert.match(
+    refresh,
+    /renderUpdateBanner\(state\.ui, \{ visible: .* \}\)/,
+    'the banner is rendered from the refresh, so "neither" hides it',
+  );
+});
+
+test('app.js registers the worker and ui.js owns the banner', () => {
   assert.match(app, /'serviceWorker' in navigator/, 'registration must be feature-detected');
   assert.match(app, /navigator\.serviceWorker\.register\('\/sw\.js'/, 'app.js must register /sw.js');
   assert.match(app, /updatefound/, 'a new VERSION must be detected');
   assert.match(app, /renderUpdateBanner/, 'the page must offer the update');
-  assert.match(
-    app,
-    /ui\.updateBanner\.button\.addEventListener\('click', \(\) => window\.location\.reload\(\)\)/,
-    'the reload is the DRIVER\'s tap, wired to the banner button',
-  );
-  assert.doesNotMatch(app, /\.skipWaiting\(/, 'the page must not force activation (conservative)');
-  assert.doesNotMatch(app, /registration\.waiting\.postMessage/, 'no skipWaiting message loop');
   assert.match(ui, /update-banner/, 'ui.js owns the banner element');
   assert.match(ui, /Reload for update/, 'the banner says what the tap does');
+  assert.match(
+    ui,
+    /const reload = button\(doc, 'Reload for update', 'btn btn-small'\)/,
+    'the banner must not shadow the button() helper in its own initializer (TDZ boot-blocker)',
+  );
+  assert.match(ui, /return \{ banner, text, button: reload \}/, 'the {banner,text,button} ref shape stays');
 });

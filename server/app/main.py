@@ -800,17 +800,25 @@ def create_app(db_path: str, mirror_target: str | None = None) -> FastAPI:
 
     @app.middleware("http")
     async def pwa_csp_guard(request: Request, call_next):
-        """CSP on mount-served responses only (security #6 XSS exfil control).
+        """CSP + no-cache on mount-served responses (security #6 XSS exfil control).
 
         Swagger UI at /docs, ReDoc at /redoc, /openapi.json and the JSON API
-        stay exempt so they keep working (they load bundles from a CDN).
+        stay exempt so they keep working (they load bundles from a CDN) — and
+        so they keep their own caching semantics.
         A missing static asset raises HTTPException inside the mount; FastAPI
-        renders that 404 and this middleware still attaches the header to it —
+        renders that 404 and this middleware still attaches the headers to it —
         harmless, since nothing is rendered from an empty 404 body.
+
+        `Cache-Control: no-cache` on the same surface: the shell is served from
+        disk, so a browser (or an edge) holding a stale `/ui.js` for hours can
+        keep a broken or outdated app alive after a deploy. `no-cache` means
+        "revalidate before use" — the ETag makes that a cheap 304 at the local
+        origin — never "don't store".
         """
         response = await call_next(request)
         if pwa_mounted and not _csp_exempt_path(request.url.path):
             response.headers.setdefault("Content-Security-Policy", "default-src 'self'")
+            response.headers.setdefault("Cache-Control", "no-cache")
         return response
 
     return app

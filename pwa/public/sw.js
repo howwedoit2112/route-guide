@@ -16,8 +16,10 @@
 //   * everything else — other origins, non-GET, files not in the shell list —
 //     is network-only. No opaque caching, no runtime blob cache.
 //   * updates are CONSERVATIVE: a new VERSION installs and WAITS. The page
-//     shows "Reload for update" (app.js + ui.js); a reload promotes the
-//     waiting worker. There is no auto-skipWaiting and no reload loop.
+//     shows "Reload for update" (app.js + ui.js); the driver's tap posts
+//     `{type:'SKIP_WAITING'}` to this worker — the ONLY skipWaiting path —
+//     and the page reloads once on `controllerchange`. Nothing skips waiting
+//     at install; there is no auto-reload loop.
 
 const VERSION = 'v1';
 const CACHE_PREFIX = 'route-guide-shell-';
@@ -81,7 +83,8 @@ async function fromShellCache(url) {
 }
 
 self.addEventListener('install', (event) => {
-  // No skipWaiting: a new version waits for the driver's "Reload for update".
+  // No skipWaiting here: a new version waits for the driver's
+  // "Reload for update" (see the message handler below).
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(PRECACHE)));
 });
 
@@ -107,4 +110,12 @@ self.addEventListener('fetch', (event) => {
   if (isApiRequest(url.pathname)) return; // ALWAYS bypassed (M12)
   if (!isShellRequest(url)) return; // network-only
   event.respondWith(fromShellCache(url));
+});
+
+// The ONLY skipWaiting path in the worker. app.js posts this when the driver
+// taps "Reload for update" on a page that is already controlled; install never
+// calls it, so a waiting update can never yank a half-typed note.
+self.addEventListener('message', (event) => {
+  const data = event && event.data;
+  if (data && data.type === 'SKIP_WAITING') self.skipWaiting();
 });
