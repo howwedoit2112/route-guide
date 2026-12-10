@@ -1,0 +1,258 @@
+{
+  "me": {
+    "id": 2,
+    "username": "driver",
+    "display_name": "driver",
+    "role": "driver"
+  },
+  "routes": [
+    {
+      "id": 1,
+      "code": "601-13",
+      "name": "601-13",
+      "created_at": "2026-12-10T05:27:14Z"
+    }
+  ],
+  "locations": [
+    {
+      "id": 1,
+      "kind": "yard",
+      "name": "Kirkdorffer Milk Transport LLC Truck Yard",
+      "address": "69256 Co Rd 15, New Paris, IN 46553",
+      "lat": null,
+      "lon": null,
+      "maps_link": "https://maps.app.goo.gl/4Nb6z4a5dcNPGa637?g_st=ac",
+      "coords_source": null,
+      "created_at": "2026-12-10T05:27:14Z",
+      "updated_at": "2026-12-10T05:27:14Z"
+    },
+    {
+      "id": 2,
+      "kind": "farm",
+      "name": "Powerline Jr.",
+      "address": null,
+      "lat": 41.473762,
+      "lon": -85.909933,
+      "maps_link": "https://goo.gl/maps/uxpRfvtZAQLAZvLB6?g_st=ac",
+      "coords_source": "pin",
+      "created_at": "2026-12-10T05:27:14Z",
+      "updated_at": "2026-12-10T05:27:14Z"
+    },
+    {
+      "id": 3,
+      "kind": "farm",
+      "name": "Grabowski",
+      "address": null,
+      "lat": 41.542701,
+      "lon": -86.17646,
+      "maps_link": "https://goo.gl/maps/GSTDtPZnjozPbQfN7?g_st=ac",
+      "coords_source": "pin",
+      "created_at": "2026-12-10T05:27:14Z",
+      "updated_at": "2026-12-10T05:27:14Z"
+    },
+    {
+      "id": 4,
+      "kind": "farm",
+      "name": "Nor-Bert",
+      "address": "7081 1b Rd, Bremen, IN 46506",
+      "lat": 41.4575143,
+      "lon": -86.1602165,
+      "maps_link": "https://maps.app.goo.gl/88nfTvLPJtVx1nfN8?g_st=ac",
+      "coords_source": "osm_approx",
+      "created_at": "2026-12-10T05:27:14Z",
+      "updated_at": "2026-12-10T05:27:14Z"
+    },
+    {
+      "id": 5,
+      "kind": "farm",
+      "name": "Conrad",
+      "address": "7551 E 200 S, Mill Creek, IN 46365",
+      "lat": null,
+      "lon": null,
+      "maps_link": "https://maps.app.goo.gl/3ok88UN7SeCiw8B76?g_st=ac",
+      "coords_source": null,
+      "created_at": "2026-12-10T05:27:14Z",
+      "updated_at": "2026-12-10T05:27:14Z"
+    },
+    {
+      "id": 6,
+      "kind": "farm",
+      "name": "Al Hay",
+      "address": null,
+      "lat": 41.654434,
+      "lon": -86.709201,
+      "maps_link": "https://goo.gl/maps/c4h231DRJvgiNg989",
+      "coords_source": "pin",
+      "created_at": "2026-12-10T05:27:14Z",
+      "updated_at": "2026-12-10T05:27:14Z"
+    },
+    {
+      "id": 7,
+      "kind": "farm",
+      "name": "Foltz",
+      "address": null,
+      "lat": 41.657869,
+      "lon": -86.865197,
+      "maps_link": "https://goo.gl/maps/XVwdzGtZ1F1J3jWr7?g_st=ac",
+      "coords_source": "pin",
+      "created_at": "2026-12-10T05:27:14Z",
+      "updated_at": "2026-12-10T05:27:14Z"
+    },
+    {
+      "id": 8,
+      "kind": "farm",
+      "name": "Shuler",
+      "address": "Shuler Dairy Farms, 10823 Date Rd, Baroda, MI 49101",
+      "lat": null,
+      "lon": null,
+      "maps_link": "https://maps.app.goo.gl/44xt5sYoycDmEL5s8?g_st=ac",
+      "coords_source": null,
+      "created_at": "2026-12-10T05:27:14Z",
+      "updated_at": "2026-12-10T05:27:14Z"
+    },
+    {
+      "id": 9,
+      "kind": "plant",
+      "name": "Foremost Farms USA - Greenville Dairy Campus",
+      "address": "Greenville, MI 48838",
+      "lat": 43.1775314,
+      "lon": -85.2527987,
+      "maps_link": "https://maps.app.goo.gl/kouR42LxLM3ndo3Q9?g_st=ac",
+      "coords_source": "osm_approx",
+      "created_at": "2026-12-10T05:27:14Z",
+      "updated_at": "2026-12-10T05:27:14Z"
+    }
+  ],
+  "stops": [
+    {
+      "id": 1,
+      "route_id": 1,
+      "seq": 0,
+      "kind": "yard",
+      "location_id": 1,
+      "approach": null,
+      "directions_text": null,
+      "notes": "[county: New Paris, Elkhart County, IN 46553] place link \u2014 facility name+address authoritative; coords PENDING (OSM lacks Co Rd 15 at New Paris; wrong-road fallback matches rejected); \"yard where we keep trucks and fuel and everything else\" per Derek 2026-12-09; fleet base \u2014 start of round, likely shared across routes",
+      "updated_at": "2026-12-10T05:27:14Z",
+      "deleted": 0
+    },
+    {
+      "id": 2,
+      "route_id": 1,
+      "seq": 1,
+      "kind": "pickup",
+      "location_id": 2,
+      "approach": "pull-in",
+      "directions_text": null,
+      "notes": "[county: Elkhart County, IN] pin-drop link; resolved live 2026-12-09 (q=41.473762,-85.909933); name+route from Derek",
+      "updated_at": "2026-12-10T05:27:14Z",
+      "deleted": 0
+    },
+    {
+      "id": 3,
+      "route_id": 1,
+      "seq": 2,
+      "kind": "pickup",
+      "location_id": 3,
+      "approach": "pull-in",
+      "directions_text": null,
+      "notes": "[county: Wyatt, Saint Joseph County, IN 46595] pin-drop link; resolved live 2026-12-09 (q=41.542701,-86.176460); name from Derek; route assumed 601-13",
+      "updated_at": "2026-12-10T05:27:14Z",
+      "deleted": 0
+    },
+    {
+      "id": 4,
+      "route_id": 1,
+      "seq": 3,
+      "kind": "pickup",
+      "location_id": 4,
+      "approach": "pull-in",
+      "directions_text": null,
+      "notes": "[county: Bremen, Marshall County, IN 46506] place link \u2014 address authoritative; coords = road-level OSM match on 1B Rd Bremen (house# not in OSM); resolved live 2026-12-09; name from Derek",
+      "updated_at": "2026-12-10T05:27:14Z",
+      "deleted": 0
+    },
+    {
+      "id": 5,
+      "route_id": 1,
+      "seq": 4,
+      "kind": "pickup",
+      "location_id": 5,
+      "approach": "pull-in",
+      "directions_text": null,
+      "notes": "[county: Mill Creek, IN 46365] place link \u2014 address authoritative; coords PENDING: OSM E-200-S-Porter-Co match unverified (multiple 200 S roads); fill via pin-at-farm or tablet GPS; resolved live 2026-12-09; name from Derek",
+      "updated_at": "2026-12-10T06:00:00Z",
+      "deleted": 1
+    },
+    {
+      "id": 6,
+      "route_id": 1,
+      "seq": 5,
+      "kind": "pickup",
+      "location_id": 6,
+      "approach": "back-in",
+      "directions_text": null,
+      "notes": "[county: LaPorte County, IN] pin-drop link; resolved live 2026-12-09; name from Derek; approach per Derek 2026-12-09 (last three = back-in)",
+      "updated_at": "2026-12-10T05:27:14Z",
+      "deleted": 0
+    },
+    {
+      "id": 7,
+      "route_id": 1,
+      "seq": 6,
+      "kind": "pickup",
+      "location_id": 7,
+      "approach": "back-in",
+      "directions_text": null,
+      "notes": "[county: LaPorte County, IN] pin-drop link; resolved live 2026-12-09; name from Derek; approach per Derek 2026-12-09 (last three = back-in)",
+      "updated_at": "2026-12-10T05:27:14Z",
+      "deleted": 0
+    },
+    {
+      "id": 8,
+      "route_id": 1,
+      "seq": 7,
+      "kind": "pickup",
+      "location_id": 8,
+      "approach": "back-in",
+      "directions_text": null,
+      "notes": "[county: Baroda, Berrien County, MI 49101] place link \u2014 address authoritative (Google place name = Shuler Dairy Farms); coords PENDING \u2014 Date Rd not in OSM; fill via pin-at-farm or tablet GPS; resolved live 2026-12-09; name from Derek; approach per Derek 2026-12-09 (last three = back-in)",
+      "updated_at": "2026-12-10T05:27:14Z",
+      "deleted": 0
+    },
+    {
+      "id": 9,
+      "route_id": 1,
+      "seq": 0,
+      "kind": "delivery",
+      "location_id": 9,
+      "approach": null,
+      "directions_text": null,
+      "notes": "[county: Greenville, Montcalm County, MI 48838] place link \u2014 facility name authoritative (no street # in URL); coords = town-level OSM match on Greenville (campus not in OSM); resolved live 2026-12-09; \"the delivery spot\" per Derek; end of the round",
+      "updated_at": "2026-12-10T05:27:14Z",
+      "deleted": 0
+    }
+  ],
+  "photos": [
+    {
+      "id": 1,
+      "stop_id": 4,
+      "uploaded_by": 2,
+      "thumb_path": "photos/4/1a2b3c4d.thumb.jpg",
+      "caption": "gate photo",
+      "client_uuid": "11111111-1111-4111-8111-111111111111",
+      "created_at": "2026-12-10T05:40:00Z",
+      "deleted": 0
+    },
+    {
+      "id": 2,
+      "stop_id": 4,
+      "uploaded_by": 2,
+      "thumb_path": "photos/4/5e6f7a8b.thumb.jpg",
+      "caption": null,
+      "client_uuid": "22222222-2222-4222-8222-222222222222",
+      "created_at": "2026-12-10T05:41:00Z",
+      "deleted": 1
+    }
+  ]
+}

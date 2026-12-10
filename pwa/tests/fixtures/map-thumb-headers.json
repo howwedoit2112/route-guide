@@ -1,0 +1,9 @@
+{
+  "location_id": 2,
+  "status": 200,
+  "headers": {
+    "content-type": "image/jpeg",
+    "cache-control": "private, max-age=604800",
+    "content-length": "15132"
+  }
+}

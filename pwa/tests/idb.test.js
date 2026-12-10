@@ -1,0 +1,103 @@
+// Task 3 — idb.js is THIN: schema constants + the one op executor.
+//
+// The failure this guards: logic creeping back into the IndexedDB layer, where
+// it cannot be tested without a browser. `transact` executes the op list
+// `mergeBundle` produced and nothing else; the fake `db` here proves the
+// mapping (puts/dels/blobs) and that a failed transaction rejects.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import {
+  DB_VERSION,
+  STORE,
+  transact,
+} from '../public/idb.js';
+import { mergeBundle } from '../public/lib/sync-merge.js';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const bundle = JSON.parse(
+  readFileSync(path.join(HERE, 'fixtures', 'sync-601-13.json'), 'utf8'),
+);
+
+test('schema contract: version 1 and the six store names', () => {
+  assert.equal(DB_VERSION, 1);
+  assert.deepEqual(Object.values(STORE).sort(), [
+    'blobs',
+    'locations',
+    'meta',
+    'photos',
+    'queue',
+    'routes',
+    'stops',
+  ]);
+});
+
+test('mergeBundle only writes to stores idb.js declares', () => {
+  const ops = mergeBundle(
+    { me: null, routes: [], locations: [], stops: [], photos: [] },
+    bundle,
+    [],
+  );
+  const declared = new Set(Object.values(STORE));
+  for (const op of ops.put) assert.ok(declared.has(op.store), `unknown store ${op.store}`);
+  for (const op of ops.del) assert.ok(declared.has(op.store), `unknown store ${op.store}`);
+});
+
+function fakeDb(calls) {
+  const tx = {
+    oncomplete: null,
+    onerror: null,
+    onabort: null,
+    error: new Error('boom'),
+    objectStore(name) {
+      return {
+        put(value) {
+          calls.push(['put', name, value]);
+        },
+        delete(key) {
+          calls.push(['delete', name, key]);
+        },
+      };
+    },
+  };
+  return {
+    tx,
+    db: {
+      transaction(names, mode) {
+        calls.push(['tx', names, mode]);
+        return tx;
+      },
+    },
+  };
+}
+
+test('transact runs puts, dels and blob drops in ONE readwrite transaction', async () => {
+  const calls = [];
+  const { db, tx } = fakeDb(calls);
+  const promise = transact(db, {
+    put: [{ store: STORE.STOPS, value: { id: 1 } }],
+    del: [{ store: STORE.STOPS, key: 2 }],
+    delBlobs: ['photo:3:full'],
+  });
+  tx.oncomplete();
+  const summary = await promise;
+
+  assert.deepEqual(calls[0], ['tx', ['stops', 'blobs'], 'readwrite']);
+  assert.deepEqual(calls[1], ['put', 'stops', { id: 1 }]);
+  assert.deepEqual(calls[2], ['delete', 'stops', 2]);
+  assert.deepEqual(calls[3], ['delete', 'blobs', 'photo:3:full']);
+  assert.deepEqual(summary, { puts: 1, dels: 1, blobs: 1 });
+});
+
+test('a failed transaction rejects instead of pretending success', async () => {
+  const calls = [];
+  const { db, tx } = fakeDb(calls);
+  const promise = transact(db, { put: [], del: [], delBlobs: [] });
+  tx.onerror();
+  await assert.rejects(promise, /boom/);
+});
