@@ -156,6 +156,8 @@ Queued work survives app restarts.
 
 ### Task 1: Server serves the PWA (public-root mount)
 
+**Status: COMPLETE 2026-12-10 — commit `d0ce7b4`, review APPROVED (0 Blocking / 0 Major / 4 Minor; minors 1–3 folded into Task 2 STEP 0, #4 deferred to Task 9). Mount live-probed on local + https://routes.trihardgaming.com: / → 200 text/html + CSP, manifest MIME native, assetlinks 200, 4 leak paths 404, CSP absent on /api + /docs; service PID 7860.**
+
 **Files:** Modify `server/app/main.py`, `.gitignore` (add `pwa/dist/` + `pwa/keystore/` NOW —
 M5: Tasks 4–7 must not be able to commit build output), `README.md` (staged claim).
 Create `pwa/public/index.html` (placeholder), `pwa/public/manifest.webmanifest` (valid minimal),
@@ -164,7 +166,7 @@ Create `pwa/public/index.html` (placeholder), `pwa/public/manifest.webmanifest` 
 **Interfaces:** consumes: Starlette `StaticFiles`. Produces: `create_app()` mounts
 `pwa/public` at `/` per the Serving pins above; CSP header on mount-served paths only.
 
-- [ ] **Step 1: Failing tests** (`server/tests/test_pwa_serving.py` — **8 tests; suite gate 106+8=114**):
+- [x] **Step 1: Failing tests** (`server/tests/test_pwa_serving.py` — **8 tests; suite gate 106+8=114**):
   ```python
   def test_root_serves_index_html():        # 200 + text/html — NOT the placeholder copy (M2: Task 2 replaces it)
   def test_manifest_mime_registered():      # 200 application/manifest+json (native on 3.14.9 — M1)
@@ -175,15 +177,15 @@ Create `pwa/public/index.html` (placeholder), `pwa/public/manifest.webmanifest` 
   def test_repo_tree_not_served():          # GET /tests/fixtures/x.json, /tools/make_icons.py, /dist/x.apk, /keystore/x -> ALL 404 (C1)
   def test_csp_header_on_static_only():     # GET / carries CSP default-src 'self'; GET /docs does NOT (Swagger exempt)
   ```
-- [ ] **Step 2:** Run → FAIL (no mount).
-- [ ] **Step 3:** Implement per the Serving pins (absolute path + env override + exists-guard +
+- [x] **Step 2:** Run → FAIL (no mount).
+- [x] **Step 3:** Implement per the Serving pins (absolute path + env override + exists-guard +
   CSP middleware scoped to mount-served paths). Placeholder `index.html` + minimal valid manifest
   + placeholder `.well-known/assetlinks.json`. `.gitignore` entries.
-- [ ] **Step 4:** Run → PASS. Full suite **114 green**. Also verify: suite imports fine with the
+- [x] **Step 4:** Run → PASS. Full suite **114 green**. Also verify: suite imports fine with the
   `pwa/public` dir temporarily absent (exists-guard, I5.1 — scratch check, never committed broken).
-- [ ] **Step 5:** README: replace the "`GET /` answers 404" bullet with the staged-honesty claim
+- [x] **Step 5:** README: replace the "`GET /` answers 404" bullet with the staged-honesty claim
   ("serves a placeholder until the app shell lands — Task 2; working UI follows in Task 5").
-- [ ] **Step 6: Commit** — `feat: serve PWA public root from API origin (mount, CSP, leak tests)`
+- [x] **Step 6: Commit** — `feat: serve PWA public root from API origin (mount, CSP, leak tests)`
 
 ### Task 2: App shell, manifest, icons
 
