@@ -311,6 +311,21 @@ class MirrorState:
     # -- public view
 
     def status(self, now: datetime | None = None) -> str | None:
+        """The `/api/health` mirror enum. Precedence, in order:
+
+        - disabled -> `None` (the thread never runs; `/api/backup` says
+          `mirror_disabled`);
+        - `last_error` set, or the sentinel never passed -> `"error"` —
+          **error wins even when the last success was moments ago** (a failed
+          run after a good one must not read green);
+        - enabled, no success yet -> `None`;
+        - else `"ok"`, or `"stale"` when the last success is older than
+          `STALE_AFTER_S`.
+
+        A failed run does not move `last_ok_at`, so after one `mirror_age_s`
+        reports the age of the last **success** (which is also what `stale`
+        is measured from).
+        """
         with self._lock:
             if not self.enabled:
                 return None

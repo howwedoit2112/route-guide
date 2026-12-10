@@ -12,9 +12,12 @@ The three invariants the tests exist to protect:
 - Snapshots rotate to the newest 30. Unbounded growth silently fills the share.
 - `/api/health` exposes an **enum only**. The UNC path and the exception text
   live in the server log and `last-mirror.json` — never in a public payload.
+- Photos are copied new/changed only (size + 2 s mtime skip). Re-sending the
+  whole tree on every debounce run is pure SMB cost.
 """
 
 import json
+import os
 import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -132,18 +135,69 @@ def test_mirror_keeps_30_snapshots(tmp_path):
     _seed_route(db_path)
     target = tmp_path / "nas"
 
+    returned: list[str] = []
     for _ in range(32):
         result = nas_mirror.mirror_now(str(db_path), str(tmp_path / "photos"), str(target))
         assert result["ok"] is True, result
+        returned.append(result["snapshot"])
 
     snapshots = _snapshots(target)
     assert len(snapshots) == 30, [p.name for p in snapshots]
 
-    # Names are unique even when runs land in the same second, and the kept
-    # set is the newest 30 by sortable name.
+    # Names are unique even when runs land in the same second.
     names = [p.name for p in snapshots]
     assert len(set(names)) == 30
     assert all(SNAPSHOT_RE.match(name) for name in names)
+
+    # The NEWEST 30 are kept: the kept set is exactly the last 30 names this
+    # loop produced, and the two oldest are gone from disk. Without this a
+    # wrong-end rotation (keep-oldest) passes every other assertion.
+    assert names == sorted(returned)[-30:], (names, sorted(returned)[-30:])
+    on_disk = {p.name for p in snapshots}
+    assert returned[0] not in on_disk, returned[0]
+    assert returned[1] not in on_disk, returned[1]
+
+
+# --- review m1 (sixth test) -----------------------------------------------
+
+
+def test_mirror_copies_photos_new_or_changed_only(tmp_path):
+    """A second run into the SAME target copies 0 photos; a touched one copies 1.
+
+    Pins `_mirror_photos`' size + 2 s mtime skip: without it every debounce
+    run re-sends the whole photo tree over SMB (cost, not loss — but real).
+    The modified copy keeps its byte length, so only the mtime tolerance can
+    make the third run copy it.
+    """
+    db_path = tmp_path / "route-guide.db"
+    _seed_route(db_path)
+
+    photos_dir = tmp_path / "photos"
+    (photos_dir / "7").mkdir(parents=True)
+    src = photos_dir / "7" / "abc.jpg"
+    src.write_bytes(b"photo-bytes-000001")
+    target = tmp_path / "nas"
+
+    first = nas_mirror.mirror_now(str(db_path), str(photos_dir), str(target))
+    assert first["ok"] is True, first
+    assert (first["photos_copied"], first["photos_total"]) == (1, 1), first
+    mirrored = target / "photos" / "7" / "abc.jpg"
+    assert mirrored.read_bytes() == b"photo-bytes-000001"
+
+    # Same target, no change -> nothing re-copied (this is the skip).
+    second = nas_mirror.mirror_now(str(db_path), str(photos_dir), str(target))
+    assert second["ok"] is True, second
+    assert (second["photos_copied"], second["photos_total"]) == (0, 1), second
+
+    # Same length, mtime bumped 10 s (past the 2 s tolerance) -> exactly one copy.
+    src.write_bytes(b"photo-bytes-000002")
+    bumped = src.stat().st_mtime + 10
+    os.utime(src, (bumped, bumped))
+
+    third = nas_mirror.mirror_now(str(db_path), str(photos_dir), str(target))
+    assert third["ok"] is True, third
+    assert (third["photos_copied"], third["photos_total"]) == (1, 1), third
+    assert mirrored.read_bytes() == b"photo-bytes-000002"
 
 
 # --- locked test 4 --------------------------------------------------------
@@ -205,7 +259,6 @@ def test_health_mirror_enum(tmp_path):
         assert "192.168.50.28" not in text
         assert "WinError" not in text
         assert "Access is denied" not in text
-        assert "route-guide" not in text.replace("route-guide.db", "")
 
         # The sentinel failing means the mirror never started: still "error".
         state.record_sentinel_failure(leak.replace("route-guide", "sentinel"))

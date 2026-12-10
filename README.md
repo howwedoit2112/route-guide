@@ -180,9 +180,12 @@ caveats, not claims:
 - The task runs as SYSTEM and a `net use` mapping is per-user. If SYSTEM cannot see the share,
   the mirror's sentinel check fails on purpose — health reports `mirror:"error"` and the log
   says why — while the API itself keeps serving.
-- The visible restart gap is ~1 s, not 5 s: `timeout /t 5` returns immediately when the hidden
-  launcher has no console stdin. A crash loop therefore spins, and the log is unbounded
-  (rotation is phase 2).
+- The restart gap is ~5 s plus uvicorn boot: the loop's throttle is
+  `ping -n 6 127.0.0.1 >nul` (the rig-proven form — `timeout /t 5` returns
+  immediately when the hidden launcher has no console stdin, which is how the
+  old line ended up inert). A crash loop is therefore throttled to roughly one
+  attempt every 5 s instead of spinning; the log is still unbounded (rotation
+  is phase 2).
 
 ## NAS mirror (the two-place rule)
 
@@ -205,7 +208,8 @@ route-guide/
   than 24 h ago; `null` = enabled but no successful mirror yet) plus `mirror_age_s`. UNC paths
   and exception text live in the server log and `last-mirror.json` — never in the public payload.
 - `POST /api/backup` (admin) forces one run now and returns `mirror_now`'s dict (200 with
-  `ok:false` when the share is down, not a 500).
+  `ok:false` when the share is down, not a 500). When the mirror is disabled/off it returns
+  `{"ok": false, "error": "mirror_disabled"}` instead — that one is not `mirror_now`'s dict.
 - **`mapthumbs/` is deliberately NOT mirrored** — it is a regenerable cache, not data; a later
   rebuild must not look like data loss. The same goes for deletions: the mirror does not
   propagate them (it is a backup; it keeps history until rotation prunes it).
