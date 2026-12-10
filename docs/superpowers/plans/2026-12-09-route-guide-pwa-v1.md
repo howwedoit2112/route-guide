@@ -328,6 +328,8 @@ Previews via `urls.js`.
 
 ### Task 5: UI (screens, sync bar, offline states)
 
+**Status: COMPLETE 2026-12-10 — commits `ac4f88e` (STEP 0 folded minors: transact guard, lib/patch.js incl. 404-drops-stop, widened scan, required store guards + moveBlobFailed, replacePhoto seam) + `529caac` (five screens, lib/errors.js dual-envelope, readyItems, getAllRecords); review APPROVED (0 Blocking / 0 Major / 5 Minor / 3 nits) — mutants 9/10 KILLED (S8 = known untested-shell coverage gap, NOT a defect: committed adapter is a single transact, inspection-verified), node 132/132 re-derived file-for-file via git-archive scratch (113→126→132), pytest 114. SMOKE DONE on Chrome 158 headless CDP vs ephemeral replica (Obscura DISQUALIFIED — stub IDB, reviewer independently reproduced: open never fires success): 10 steps all ok, consoleErrors [], yard-first/delivery-last DOM order, PATCH applied (IDB '4411'), photo 201 adopted uuid:→id:1, offline banner + phase-offline dot + NO spinner, logout → all 7 stores 0 with 10-logged-out.png BYTE-IDENTICAL to 01-login.png. Green tile RESOLVED: driver's single-colour (40,140,90) test JPEG rendered correctly (getcolors → 1 entry). Deviations #1–#7 ALL ACCEPT — #1 blob:-blocked re-probed live with a real securitypolicyviolation event, zero createObjectURL in shipped code, urls.js decisions intact. Minors 1–5 + nit 1 (S8 grep-binding test, runDownloads dead-code duplication in app.js, sign-out confirm when queue non-empty, isDeleted single-source, sync-pull through classifyResult, MAX_BACKOFF_MS import) → **folded into Task 6 STEP 0**; nits 2–3 informational.**
+
 **Files:** `pwa/public/ui.js`, `pwa/public/app.js`, `pwa/public/styles.css`; modify
 `pwa/public/index.html` (preflight issue 6 — all paths fully qualified).
 
@@ -344,14 +346,14 @@ renderer reads **both envelopes** (I5). **All server text via `textContent`** (t
 guards it). "Download for offline" label (M7 — global snapshot, client filters `route_id`, no route
 picker in v1). Vanilla DOM, one CSS file, ≥44 px targets.
 
-- [ ] **Step 1:** Implement against the Task-3 core — the UI renders state and dispatches intents
+- [x] **Step 1:** Implement against the Task-3 core — the UI renders state and dispatches intents
   (stop list renders `orderStops` output; photo counts/grids render `groupPhotos` output);
   any logic found here belongs in `lib/` (move it, test it there).
-- [ ] **Step 2:** Obscura smoke on PC1 against `http://127.0.0.1:9125/` (localhost IS a secure
+- [x] **Step 2:** Obscura smoke on PC1 against `http://127.0.0.1:9125/` (localhost IS a secure
   context — fine for smoke; the Task-7 gate uses the HTTPS origin, I6.1): login → download → stops →
   detail with screenshots; fix what the screenshots show.
-- [ ] **Step 3:** Server suite green at **114**; `node --test "pwa/tests/*.test.js"` green.
-- [ ] **Step 4: Commit** — `feat: PWA screens — login, offline download, stop cards, edits, sync bar, logout`
+- [x] **Step 3:** Server suite green at **114**; `node --test "pwa/tests/*.test.js"` green.
+- [x] **Step 4: Commit** — `feat: PWA screens — login, offline download, stop cards, edits, sync bar, logout`
 
 ### Task 6: Service worker
 
