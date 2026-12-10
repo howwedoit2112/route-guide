@@ -19,7 +19,7 @@ from typing import Any
 from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 
-from app import auth, db, geo, logic, nas_mirror, photos
+from app import auth, db, geo, logic, mapthumb, nas_mirror, photos
 
 HERE = Path(__file__).resolve().parent
 # Task 6 carry-forward: the service must serve the SAME file the CLIs
@@ -590,6 +590,32 @@ def create_app(db_path: str, mirror_target: str | None = None) -> FastAPI:
             )
             conn.commit()
         return {"ok": True}
+
+    # --- map thumbnails (Task 9) ------------------------------------------
+
+    @app.get("/api/locations/{location_id}/map-thumb")
+    def location_map_thumb(
+        location_id: int,
+        user=Depends(require_user),
+        conn=Depends(get_conn),
+    ):
+        """Server-rendered 512x512 JPEG for one location (any authenticated user).
+
+        A cache, not data: `mapthumb.render_or_load` re-renders only when the
+        file is missing or `coords_source`/coords changed, so the response is
+        cacheable for a week. A failed tile fetch is a 502 and caches nothing.
+        """
+        try:
+            data = mapthumb.render_or_load(conn, location_id)
+        except mapthumb.LocationNotFound:
+            return _error(404, "not_found")
+        except mapthumb.TileFetchFailed:
+            return _error(502, "tile_fetch_failed")
+        return Response(
+            content=data,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "private, max-age=604800"},
+        )
 
     # --- photos (Task 5) --------------------------------------------------
 

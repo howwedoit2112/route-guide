@@ -24,12 +24,13 @@ server/
     logic.py     # route_full / sync payload / audit
     geo.py       # Google Maps link resolver (SSRF-guarded)
     photos.py    # upload -> re-encode -> thumbnails
+    mapthumb.py  # 2x2 OSM mosaic | placeholder card | osm_approx band (cached)
     importer.py  # seed CSV -> API (never the DB)
     nas_mirror.py# VACUUM INTO snapshots + photo copy to the NAS (never raises)
   tests/
     conftest.py  # env setup before importing app; db_path + conn fixtures
     test_db.py, test_auth.py, test_routes_stops.py, test_resolver.py,
-    test_photos.py, test_importer.py, test_nas_mirror.py
+    test_photos.py, test_mapthumb.py, test_importer.py, test_nas_mirror.py
 scripts/
   import_seed.py # seed/stops.csv -> a running server (dry-run + commit)
   install-schtasks.ps1  # start-at-boot task (elevated, Derek's one manual step)
@@ -216,6 +217,11 @@ route-guide/
 - **`mapthumbs/` is deliberately NOT mirrored** — it is a regenerable cache, not data; a later
   rebuild must not look like data loss. The same goes for deletions: the mirror does not
   propagate them (it is a backup; it keeps history until rotation prunes it).
+- `GET /api/locations/<id>/map-thumb` (any authenticated user, `Cache-Control: private, max-age=604800`)
+  serves `server/data/mapthumbs/<id>.jpg` — a 512×512 zoom-15 OSM mosaic with baked attribution, a
+  placeholder card when `lat`/`lon` is NULL, and an `approx — verify on site` band for
+  `coords_source='osm_approx'`; **map thumbnails are NOT mirrored — regenerable, M12**. Root:
+  `ROUTE_GUIDE_MAPTHUMBS`. A tile fetch failure is `502 {"error":"tile_fetch_failed"}` and caches nothing.
 - A missing `photos/` directory is tolerated (production has none yet), as is a missing
   `mapthumbs/`.
 - `ROUTE_GUIDE_MIRROR=off` (or unset) disables the thread entirely — which is how the test
