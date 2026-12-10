@@ -320,7 +320,7 @@
   - CLI: `scripts/import_seed.py --csv seed/stops.csv --base-url http://127.0.0.1:9125 [--dry-run]`; token from **`ROUTE_GUIDE_TOKEN` env var or `--token-stdin`** (preferred — a bare `--token <t>` lands in shell history; if the flag is used anyway, the README warns about it). Token acquisition: `manage.py print-session derek` (admin) — documented in README.
 
 **Steps:**
-- [ ] **Step 1: Write failing tests** `server/tests/test_importer.py` (TestClient + tmp DB, importer posts through the real app):
+- [x] **Step 1: Write failing tests** `server/tests/test_importer.py` (TestClient + tmp DB, importer posts through the real app):
   ```python
   def test_dry_run_writes_nothing(client, admin):        # run(dry_run=True) -> counts 0, DB tables empty
   def test_commit_creates_route_locations_stops(client, admin): # 1 route, 9 locations, 9 stops; yard first in /full
@@ -332,10 +332,10 @@
   def test_coords_source_mapped(client, admin):          # Nor-Bert + Greenville = 'osm_approx'; Powerline/Grabowski/Al Hay/Foltz = 'pin'; yard/Conrad/Shuler = NULL
   def test_approach_column_mapped(client, admin):        # 4x 'pull-in', 3x 'back-in', yard/delivery NULL
   ```
-- [ ] **Step 2:** Run → FAIL.
-- [ ] **Step 3:** Implement `importer.py` + CLI wrapper.
-- [ ] **Step 4:** Run → PASS.
-- [ ] **Step 5: Real seed run** — start server locally, `print-session` admin, `--dry-run` (expect 1 route + 9 locations + 9 stops planned; eyeball composed notes + maps_link + coords_source per row), then commit, then `GET /api/routes/601-13/full` and eyeball: yard → Powerline Jr., Grabowski, Nor-Bert, Conrad, Al Hay, Foltz, Shuler → delivery; spot-check Nor-Bert/Greenville carry `coords_source:"osm_approx"`. **Step 6: Commit** — `feat: seed importer; 601-13 loaded`
+- [x] **Step 2:** Run → FAIL.
+- [x] **Step 3:** Implement `importer.py` + CLI wrapper.
+- [x] **Step 4:** Run → PASS.
+- [x] **Step 5: Real seed run** — start server locally, `print-session` admin, `--dry-run` (expect 1 route + 9 locations + 9 stops planned; eyeball composed notes + maps_link + coords_source per row), then commit, then `GET /api/routes/601-13/full` and eyeball: yard → Powerline Jr., Grabowski, Nor-Bert, Conrad, Al Hay, Foltz, Shuler → delivery; spot-check Nor-Bert/Greenville carry `coords_source:"osm_approx"`. **Step 6: Commit** — `feat: seed importer; 601-13 loaded`
 
 ---
 
