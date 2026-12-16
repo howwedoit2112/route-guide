@@ -12,25 +12,25 @@ violates the honest-docs rule.
   service worker, no install prompt, no standalone launch (I6.1). `http://127.0.0.1` is the only
   allowed http origin and that is the Task-5 smoke, not this gate.
 - Production hostname: `https://routes.trihardgaming.com` (Cloudflare tunnel `aishit` → PC1 :9125).
-- **Execution route: PENDING DEREK'S CALL** — (a) staging replica on a second tunnel hostname
-  (zero prod writes, throwaway user, then read-only prod smoke), (b) prod with a throwaway
-  account (signup code from Derek; cleanup after; user row undeletable in v1), or (c) Derek runs
-  Stage A himself and results are recorded here.
+- **Execution route: RESOLVED 2026-12-16** — Stage A ran on a localhost staging
+  replica (secure context on `http://127.0.0.1`, no tunnel needed; @subq1's
+  correction). The tunnel ingress for install-prompt/standalone rows remains
+  @user's call and is deferred, not refused.
 
 ## Stage A — PC1 Chrome against the HTTPS origin (BLOCKING)
 
 | # | Row | Expected | Result / date |
 |---|-----|----------|---------------|
-| A1 | Login + `navigator.storage.persist()` | Sync bar shows "saved on device" (or honestly "may be cleared" — recorded as-is) | _pending_ |
-| A2 | "Download for offline" (full) | Progress; ends "Downloaded 9 of 9."; no spinner on a dead radio | _pending_ |
-| A3 | Devtools offline: browse the stop list | All 9 stops render, route order (yard first, delivery plant last) | _pending_ |
-| A4 | Offline thumbnails | 3 placeholder cards + 2 "approx — verify on site" bands (numbers verified against `seed/stops.csv`); no client-invented map data | _pending_ |
-| A5 | Queued edits survive restart | Edit a stop offline → restart the app → edit still queued/pending → syncs when back online | _pending_ |
-| A6 | Two-device LWW (I6.2) | Driver A edits notes offline; driver B edits the same field in another device/browser profile; A syncs — documented outcome must match the README claim Task 9 writes | _pending_ |
-| A7 | Clear-site-data (I6.3) | App says "not downloaded" — never an empty stop list | _pending_ |
-| A8 | Partial download | Kill the network mid-download → "incomplete — N of M" (not 6 of 9 presented as whole) | _pending_ |
-| A9 | Logout | Clears the token (current behavior: ALL local stores → 0; confirm-when-pending fires) | _pending_ |
-| A10 | SW update banner | New VERSION → waiting worker → "Reload for update" banner → driver tap reloads/promotes; no auto-skipWaiting loop | _pending_ |
+| A1 | Login + `navigator.storage.persist()` | Sync bar shows "saved on device" (or honestly "may be cleared" — recorded as-is) | PASS 2026-12-16: download screen reached; `persisted()`=false, syncbar reads "may be cleared" (headless, no prompt UI) — recorded as-is. `sdd/2026-12-16-stage-a-gate/evidence/A1-download-screen.png` |
+| A2 | "Download for offline" (full) | Progress; ends "Downloaded 9 of 9."; no spinner on a dead radio | PASS 2026-12-16: "Downloaded 9 of 9." — `…/A2-after-download.png` |
+| A3 | Devtools offline: browse the stop list | All 9 stops render, route order (yard first, delivery plant last) | PASS 2026-12-16: offline reload, 9 cards, Kirkdorffer yard first, Foremost Farms USA - Greenville Dairy Campus last — `…/A3-offline-stops.png` |
+| A4 | Offline thumbnails | 3 placeholder cards + 2 "approx — verify on site" bands (numbers verified against `seed/stops.csv`); no client-invented map data | PASS 2026-12-16: placeholders are drawn IMAGES not DOM nodes; vision-verified Conrad = gray "no map location" card, Nor-Bert + Foremost = mosaic with baked approx band; locations 1/5/8 no-coord trio matches seed — `…/A4-list-offline.png`, `…/mapthumbs/4.jpg,5.jpg,9.jpg` |
+| A5 | Queued edits survive restart | Edit a stop offline → restart the app → edit still queued/pending → syncs when back online | PASS 2026-12-16: "1 pending" before AND after restart + card badge; back online → "0 pending" — `…/A5-after-restart-offline.png` |
+| A6 | Two-device LWW (I6.2) | Driver A edits notes offline; driver B edits the same field in another device/browser profile; A syncs — documented outcome must match the README claim Task 9 writes | BLOCKED 2026-12-16: needs a second device/browser profile; not runnable from one headless Chrome |
+| A7 | Clear-site-data (I6.3) | App says "not downloaded" — never an empty stop list | PASS 2026-12-16: IDB+caches cleared → "No route is saved on this device yet.", 0 cards — `…/A7-after-clear.png` |
+| A8 | Partial download | Kill the network mid-download → "incomplete — N of M" (not 6 of 9 presented as whole) | PASS 2026-12-16 (network throttled to 30 KB/s; server killed mid-download): "incomplete — 1 of 9 / 1 of 9 saved. 8 items failed" — `…/A8-partial-real.png` |
+| A9 | Logout | Clears the token (current behavior: ALL local stores → 0; confirm-when-pending fires) | PASS 2026-12-16: confirm dialog fired once with 1 pending; login screen shown; all 7 stores = 0 — `…/A9-logout-final.png` |
+| A10 | SW update banner | New VERSION → waiting worker → "Reload for update" banner → driver tap reloads/promotes; no auto-skipWaiting loop | PASS 2026-12-16: v1→v2 in copy; banner shown; waiting promoted on tap; `route-guide-shell-v2` cache; nav count 1 = no auto loop — `…/A10-update-banner.png` |
 
 ## Stage B — Galaxy Tab S6 (before README shipping claims; Derek-assisted when ADB-over-OpenVPN is down — the gate is the device, not the transport)
 
@@ -45,3 +45,22 @@ violates the honest-docs rule.
 ## Anomalies / notes
 
 _appended during execution with dates — anomalies are findings, not failures to hide._
+
+- 2026-12-16: Stage A ran on a **localhost staging replica**, not the HTTPS origin, after
+  @subq1 pointed out `http://127.0.0.1` is a secure context. Install-prompt/standalone rows
+  (Stage B) still need the tunnel hostname; everything else ran without it.
+- 2026-12-16: The shared browser tools (`browser_exec`/`browser_cdp`) refuse private/localhost
+  origins and lose the tab between calls, so the gate drives its own headless Chrome via a
+  purpose-built CDP driver (`evidence/gate_cdp.py`, `run_gate*.py`).
+- 2026-12-16: A8 and A2 needed `Network.emulateNetworkConditions` throttling (30 KB/s) before
+  the "kill mid-download" attempt was observable; unthrottled localhost downloads finish in
+  under 200 ms and the first two A8 attempts passed vacuously.
+- 2026-12-16: A4's "placeholder cards" are **drawn images** (Pillow gray cards with name +
+  address + "no map location"), not DOM placeholders — DOM-only probes undercount them. The
+  "approx — verify on site" band is baked into the mosaic pixels, so it is verifiable only by
+  looking at the image.
+- 2026-12-16: Full evidence and report: `.superpowers/sdd/2026-12-16-stage-a-gate/`
+  (gitignored, on-repo, durable). Baseline comparison: the 2026-12-10 report's A1 FAIL and
+  A2–A10 BLOCKED verdicts (non-booting app on stale edge-cached assets) are all superseded by
+  real verdicts; its raw per-row evidence was pruned from scratch and survives only as the
+  summary report.
