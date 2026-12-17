@@ -262,12 +262,11 @@ What works today, and what does not:
 - The whole driver flow over the public URL: `POST /api/register` (201) →
   `POST /api/login` (200, returns `token`) → `GET /api/sync` (200, `me` block with
   `role:"driver"`). Proven end-to-end through the tunnel with a throwaway driver.
-- **`GET /` serves a placeholder** at the API origin (`pwa/public/index.html`): the
-  static mount exists, but the app shell lands in Task 2 and the working UI follows in
-  Task 5. **"health is 200" is not "v1 shipped".**
-- `/docs` and `/openapi.json` are reachable through the tunnel too (FastAPI's
-  default). Harmless for now, but it is public API surface; the PWA plan should
-  decide whether to disable them.
+- `GET /` serves the **PWA** (shipped 2026-12-16 — see [Web app (PWA)](#web-app-pwa)).
+- `/docs`, `/redoc` and `/openapi.json` are reachable through the tunnel too (FastAPI's
+  default). **Decision 2026-12-16: keep them public for v1** — the surface is small,
+  auth is bearer-token only, and the schema helps when debugging the phone. Revisit
+  before wide driver rollout.
 
 ### Tunnel change history / how to add a hostname
 
@@ -312,8 +311,10 @@ Clean state = kill the `.cmd` supervisor first, then cloudflared, confirm exactl
 (`RouteGuide-Server`, startup +30 s, SYSTEM — see [Service](#service-windows-1270019125)),
 but cloudflared still starts from its own **at-logon** task: after a reboot the public
 URL stays down until someone logs in. Hardening the connector to start-at-boot is
-phase 2. Under SYSTEM the NAS mirror also reports `error` until the task runs as a
-user with share credentials (Service caveats).
+phase 2: `scripts/install-cloudflared-boot.ps1` is written and syntax-checked
+(2026-12-16) — one elevated run (`-SwitchNow` cuts over immediately, otherwise next
+boot; `-Rollback` restores the at-logon task). Under SYSTEM the NAS mirror also
+reports `error` until the task runs as a user with share credentials (Service caveats).
 
 ### Throwaway driver account — deactivated 2026-12-16
 
@@ -335,7 +336,8 @@ a day therefore goes `stale` **on purpose**: "no fresh backup in 24 h" is true a
 worth surfacing, and v1 deliberately makes no code change to hide it. A future
 watcher should tell *stale with no writes* (expected, harmless) apart from *writes
 landing while the mirror fails* (a real problem — normally `error`, meaning the
-share is unreachable or the sentinel failed).
+share is unreachable or the sentinel failed). **Decision 2026-12-16: no watcher in
+v1** — the `ok` / `stale` / `error` enum plus this note is the whole contract.
 
 ## Web app (PWA)
 
