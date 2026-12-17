@@ -252,6 +252,7 @@ async function harness({ fetchImpl } = {}) {
       calls.fetched.push(url);
       return serve(url);
     },
+    Request,
     Response,
     URL,
     Promise,
@@ -360,7 +361,15 @@ test('install precaches exactly the shell list; activate prunes only older shell
   };
 
   await settle('install');
-  assert.deepEqual(h.calls.added, precacheList(), 'install must cache every shell entry, no more');
+  assert.deepEqual(
+    h.calls.added.map((entry) => new URL(typeof entry === 'string' ? entry : entry.url).pathname),
+    precacheList(),
+    'install must cache every shell entry, no more',
+  );
+  assert.ok(
+    h.calls.added.every((entry) => entry && entry.cache === 'reload'),
+    "every precache entry must bypass the HTTP cache (cache: 'reload') — the CDN rewrites no-cache to max-age=14400",
+  );
 
   await settle('activate');
   assert.deepEqual(

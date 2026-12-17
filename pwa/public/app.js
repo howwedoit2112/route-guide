@@ -536,6 +536,7 @@ async function startDownload() {
   }
   if (state.busyDownload) return;
   state.busyDownload = true;
+  let storedAny = false;
 
   const estimate = await estimateSpace();
   if (estimate && estimate.quota > 0 && estimate.quota - estimate.usage < 2 * 1024 * 1024) {
@@ -603,7 +604,7 @@ async function startDownload() {
       await putRecord(state.db, STORE.BLOBS, { blobId: entry.blobId, blob });
     };
     const onEntry = (entry, outcome) => {
-      if (outcome.kind === 'stored') done += 1;
+      if (outcome.kind === 'stored') { done += 1; storedAny = true; }
       showProgress();
     };
 
@@ -669,6 +670,14 @@ async function startDownload() {
   } finally {
     state.busyDownload = false;
     if (state.ui) state.ui.download.start.disabled = false;
+    // A download that stored blobs while the driver was NOT on the download
+    // screen (they tapped "Continue offline" mid-download) leaves the visible
+    // list drawn from the pre-download tile cache — every card reads "no map"
+    // until the next render even though the blobs are in IDB. refreshScreen()
+    // is a no-op on the download screen, where the auto-advance below re-renders.
+    if (storedAny) {
+      try { await refreshScreen(); } catch { /* cosmetic refresh; blobs are saved */ }
+    }
   }
 }
 

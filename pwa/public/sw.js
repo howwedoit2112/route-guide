@@ -21,7 +21,7 @@
 //     and the page reloads once on `controllerchange`. Nothing skips waiting
 //     at install; there is no auto-reload loop.
 
-const VERSION = 'v1';
+const VERSION = 'v3';
 const CACHE_PREFIX = 'route-guide-shell-';
 const CACHE = `${CACHE_PREFIX}${VERSION}`;
 
@@ -70,7 +70,9 @@ async function fromShellCache(url) {
   const cached = await cache.match(url.pathname);
   if (cached) return cached;
   try {
-    const response = await fetch(url.pathname);
+    // no-cache: revalidate with the server instead of trusting a HTTP-cache
+    // copy (the CDN rewrites the origin's no-cache to max-age=14400).
+    const response = await fetch(url.pathname, { cache: 'no-cache' });
     if (response && response.ok) await cache.put(url.pathname, response.clone());
     return response;
   } catch {
@@ -85,7 +87,18 @@ async function fromShellCache(url) {
 self.addEventListener('install', (event) => {
   // No skipWaiting here: a new version waits for the driver's
   // "Reload for update" (see the message handler below).
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(PRECACHE)));
+  //
+  // Every entry is requested with `cache: 'reload'`: the CDN rewrites the
+  // origin's `no-cache` to `Cache-Control: max-age=14400` on .js/.css, so a
+  // plain addAll(PRECACHE) can fill a brand-new VERSION cache with the
+  // PREVIOUS build's bytes out of the browser HTTP cache — new worker, old
+  // app.js. Seen on the LG V60 2026-12-16: cache v2 held the v1 app.js while
+  // the network was already serving v2.
+  event.waitUntil(
+    caches.open(CACHE).then((cache) => cache.addAll(
+      PRECACHE.map((path) => new Request(new URL(path, self.location.origin), { cache: 'reload' })),
+    )),
+  );
 });
 
 self.addEventListener('activate', (event) => {

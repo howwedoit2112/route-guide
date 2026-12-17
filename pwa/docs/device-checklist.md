@@ -74,11 +74,28 @@ _appended during execution with dates — anomalies are findings, not failures t
   separate webapk package) — yet it launches **standalone** via `WebappActivity`, so B1 passes
   without a Play-minted WebAPK. It also means no Play Store install path exists on this device:
   the shipped APK/TWA (Task 8) is the real distribution route.
-- 2026-12-16 (Stage B): the stop list rendered **"no map" for all 9 cards** before the offline
-  copy existed; once the copy downloaded, thumbnails only appeared after the next render
-  (Continue offline / reload) even though IDB already held all 9 blobs
-  (`createImageBitmap` on `loc:N:thumb` succeeds). A render-freshness nit, not data loss —
-  `showStops()` is not re-run when the download completes while the list is on screen.
+- 2026-12-16 (Stage B): the stop list rendered **"no map" for all 9 cards** during the
+  session; the blobs were in IDB and `createImageBitmap` on `loc:N:thumb` succeeded, so the
+  list had simply been drawn before the download finished. Root cause of the reachable state:
+  while a download is busy the download screen hides "Continue offline", so **no visible-UI tap
+  leaves the list mid-download** — the state came from a synthetic click on the hidden start
+  button. Fixed anyway (cheap hardening): `startDownload()` now tracks whether any blob was
+  stored and calls `refreshScreen()` in `finally`, so a download that lands while the list is
+  the visible screen redraws the tiles instead of waiting for the next navigation.
+  Verified on the V60: deleted `loc:2:thumb`, reloaded (1 "no map", 8 canvases), started the
+  download from the list under throttled network → list redrew by itself in ~3 s (0 "no map",
+  9 canvases) — `phone-gate/verify_fix.py`, `fix-*.png`.
+- 2026-12-16 (Stage B, **real deployment bug found**): the first update to `VERSION = 'v2'`
+  installed a worker whose cache held the **v1 `app.js`** (38663 B) while the network was
+  already serving v2 (39282 B) — the browser HTTP cache fed `cache.addAll(PRECACHE)` stale
+  bytes. Why: the origin sends `cache-control: no-cache` but **Cloudflare rewrites it to
+  `Cache-Control: max-age=14400`** on `.js` (4 h browser cache). So after any shell change a
+  client could get "new worker, old app.js". Fixed in the worker: `install` precaches with
+  `new Request(url, { cache: 'reload' })` (bypasses the HTTP cache) and the cache-miss fetch
+  uses `{ cache: 'no-cache' }`; `VERSION = 'v3'`. Proven on the V60: the v3 cache holds the new
+  `app.js` (v2 cache still had the old one), banner → Reload → page runs the new build.
+  Follow-up (needs a Cloudflare API token or dashboard): set the zone's Browser Cache TTL to
+  "Respect Existing Headers" so the origin's `no-cache` is not overridden.
 - 2026-12-16 (Stage B): no native Google Maps app is installed (no Play Services), so "Open in
   Maps" opens Google Maps **web** inside the app window (with a "Upgrade to a smarter Google
   Maps" interstitial first). Recorded as pass per the row's "needs signal by nature" wording.
