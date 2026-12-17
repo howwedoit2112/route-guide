@@ -58,6 +58,12 @@ From `server/` (the environment leaks `PYTHONPATH`; clear it):
 env -u PYTHONPATH -u VIRTUAL_ENV -u PYTHONHOME .venv/Scripts/python.exe -m pytest -q
 ```
 
+PWA (node 24, from `pwa/`): the `node --test` glob form is required — a bare directory arg fails:
+
+```bash
+cd pwa && node --test "tests/*.test.js"
+```
+
 ## Database
 
 SQLite in WAL mode with `foreign_keys=ON` and `busy_timeout=5000`. `db.connect(path)`
@@ -326,6 +332,73 @@ worth surfacing, and v1 deliberately makes no code change to hide it. A future
 watcher should tell *stale with no writes* (expected, harmless) apart from *writes
 landing while the mirror fails* (a real problem — normally `error`, meaning the
 share is unreachable or the sentinel failed).
+
+## Web app (PWA)
+
+Driver-facing client in `pwa/public/` (vanilla ESM, IndexedDB, service worker), served by
+the API at `/` — installable from `https://routes.trihardgaming.com` in a browser or as the
+TWA APK (below). Tests: **171** node (`cd pwa && node --test`), **114** server (pytest).
+
+**Install**
+
+- Android + Chromium: open the URL → sign in → "Download for offline" → browser menu →
+  Install / Add to home screen. Verified 2026-12-16 on the LG V60 (Brave 1.101.66,
+  LineageOS 23.2, no Play Services): home-screen icon that launches
+  `display-mode: standalone`, no URL bar. (No Play Services on that build, so Android gives
+  a Brave-owned shortcut, not a WebAPK; with Play Services Chrome mints a WebAPK.)
+- Or sideload the TWA APK: `pwa/dist/RouteGuide-1.0.0.apk` (`adb install -r`).
+- iOS: never run. Unverified.
+
+**What works offline** — gate record: `pwa/docs/device-checklist.md` (Stage A = headless
+Chrome at the HTTPS origin, rows A1–A10; Stage B = the LG V60 phone, rows B1–B5; both run
+2026-12-15/16, all PASS except B4 = eviction not observed, closed against A7).
+
+- "Download for offline" → "Downloaded 9 of 9."; stop list, directions, notes and
+  thumbnails render offline in route order (yard first, delivery plant last).
+- Stop detail: approach badge, map thumbnail (or a "no map location" placeholder / an
+  "approx — verify on site" band — never an invented map), "Open in Maps" (needs signal by
+  nature; opens Google Maps web), photo capture from the real camera, notes editing.
+- An offline edit is queued ("queued — will sync — 1 pending"), survives a full app
+  restart, and uploads on signal ("0 pending"). A photo taken offline does the same
+  ("photo saved on this device — will upload when online").
+- Partial download says "incomplete — N of M" — never 6 of 9 presented as whole; a map
+  thumbnail the server cannot serve is skipped and reported.
+- Cleared site data / fresh install: "No route is saved on this device yet." — never an
+  empty stop list.
+- Sign out clears the token and all local stores; with unsynced work it asks first
+  ("Sign out and discard 1 unsynced item? They are only on this device.").
+- New shell version: banner "A new version is ready — Reload for update"; the worker only
+  activates on that tap (no auto-skipWaiting loop; the shell precaches with
+  `cache: 'reload'` so a CDN `max-age` cannot stuff a new VERSION cache with old bytes).
+- `navigator.storage.persisted()` is false here; the label reads "may be cleared".
+
+**Sync semantics**
+
+- Pull = `/api/sync` (route, stops, locations, photos) into IndexedDB; push = a queue of
+  edits plus photo uploads. Precedence: server tombstone > pending local edit > server row.
+  401 pauses the queue; 5xx/network retries with capped backoff; 409/413/415/400/404/403/405
+  are terminal for that item.
+- **Two-device last-write-wins (verified 2026-12-16 on prod):** the last sync wins,
+  whole-field. An offline edit that syncs later overwrites a newer online edit made on
+  another device — no field merge, no server-side `updated_at` arbitration. (Phone offline
+  edited `directions_text` on Powerline Jr.; a second browser edited the same field online;
+  the phone reconnected → the server ended up with the phone's value.)
+
+**Token / threat model (v1)**
+
+- The bearer token lives in IndexedDB (`meta.token`) and is sent as an `Authorization`
+  header; no cookies. All rendered text goes through `textContent` (no `innerHTML` in the
+  shipped JS — test-enforced) and the static mount sends `Content-Security-Policy:
+  default-src 'self'` (previews are drawn to canvas, no `blob:` URLs). Signing out deletes
+  the token from the device.
+- `/docs`, `/redoc` and `/openapi.json` stay publicly reachable by decision for v1.
+
+**Honest gaps (v1)**
+
+- No stop check-off / progress while running a round.
+- No push notifications.
+- iOS unverified.
+- One route (601-13), 9 stops — no multi-route UI yet.
 
 ## Android app (TWA)
 

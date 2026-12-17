@@ -1,7 +1,8 @@
 # Route Guide — design doc (working title: "Route Guide" / milk-round stop guide)
 
 Date: 2026-12-09
-Status: DRAFT — awaiting Derek's approval before any build
+Status: APPROVED and implemented 2026-12-09 → 2026-12-16 (server v1, PWA v1, TWA APK).
+Amendment 2026-12-16: see "Amendment — TWA APK" at the end.
 Host decision: **PC1 first** (Derek, 2026-12-09: "let's do testing on pc 1 for now")
 
 ---
@@ -160,3 +161,32 @@ move the server onto the NAS (Option B) if Derek wants it off PC1.
 2. **v1 scope:** the list above — cut or add anything?
 3. **Public hostname:** `routes.trihardgaming.com` OK, or a different name?
 4. **App name:** working title "Route Guide" — want something else?
+
+---
+
+## Amendment — TWA APK (2026-12-16)
+
+**What changed.** The spec's v1 scope says "installable PWA" and Goal 4 says "No install
+for relief drivers: a web app (PWA) that can be added to the home screen." A packaged
+**Trusted Web Activity APK** was NOT in that scope. It was built anyway on Derek's
+directive of 2026-12-09 ("the actual app for android"), and the device gate on the
+LG V60 showed why an APK matters: the phone has no Play Services, so the browser
+"install" is a Brave-owned shortcut rather than a Play-minted WebAPK — an APK is the
+only way to hand a driver a normal-looking app there. Play Store distribution stays out
+of scope, as the spec said ("later"); this is a sideloaded APK (`pwa/dist/RouteGuide-1.0.0.apk`,
+package `com.trihardgaming.routeguide`).
+
+**Consequences, as verified 2026-12-16.**
+
+- `pwa/public/.well-known/assetlinks.json` (public) lists the cert fingerprint — the TWA
+  launches fullscreen with no URL bar; Google's Digital Asset Links API returns the
+  statement.
+- The TWA shares storage with the host browser (same token / same `lastSyncAt` as the
+  Brave PWA tab), so the earlier assumption that a TWA runs in its own storage partition
+  did not hold on this device.
+- The keystore lives outside the served root (two-place: `pwa/keystore/` +
+  `\\192.168.50.28\AI\route-guide\twa-keystore\`); losing it means a new signature and
+  every device re-installs.
+
+Gate record: `pwa/docs/device-checklist.md` (Stage A A1–A10, Stage B B1–B5, Task 8 TWA
+verify). Build notes: README section "Android app (TWA)".
