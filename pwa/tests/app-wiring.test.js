@@ -98,3 +98,27 @@ test('the app lands on the route picker and narrows stops through lib/routes.js'
   assert.match(bootFn, /await showRoutes\(\)/, 'boot must land on the picker');
   assert.doesNotMatch(bootFn, /\n\s*(?:await )?showStops\(\)/, 'boot must not open a route directly');
 });
+
+test('the Fuel tab reaches fuel-log only through the same-origin proxy and lib/fuel.js', () => {
+  assert.match(
+    app,
+    /import \{[^}]*\bFUEL_API_PREFIX\b[^}]*\} from '\.\/lib\/fuel\.js'/,
+    'the fuel API prefix and decisions must come from the tested lib module',
+  );
+  assert.match(
+    app,
+    /return api\(`\$\{FUEL_API_PREFIX\}\$\{path\}`, \{ method, body, token \}\);/,
+    'every fuel call must go through apiFuel -> /api/fuel/* on this origin',
+  );
+  assert.doesNotMatch(
+    app,
+    /fuel\.trihardgaming\.com/,
+    'the PWA must never call the fuel host cross-origin (CSP default-src self)',
+  );
+  const showFuelFn = slice(app, 'async function showFuel', 'async function refreshFuel');
+  assert.match(showFuelFn, /setScreen\(state\.ui, 'fuel'\)/, 'the Fuel tab opens #screen-fuel');
+  const fuelSection = slice(app, '// ------------------------------------------------------------------ fuel ----', 'function wireEvents()');
+  assert.match(fuelSection, /buildFuelDraft\(/, 'the fill payload must be validated by lib/fuel.js');
+  assert.match(fuelSection, /fuelSaveOutcome\(/, 'the 409 confirm flow must be classified by lib/fuel.js');
+  assert.match(fuelSection, /FUEL_META_KEYS\.pending/, 'offline fills queue under the fuelPending meta key');
+});

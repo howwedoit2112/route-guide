@@ -343,7 +343,7 @@ v1** — the `ok` / `stale` / `error` enum plus this note is the whole contract.
 
 Driver-facing client in `pwa/public/` (vanilla ESM, IndexedDB, service worker), served by
 the API at `/` — installable from `https://routes.trihardgaming.com` in a browser or as the
-TWA APK (below). Tests: **179** node (quote the glob: `node --test "tests/*.test.js"`), **117** server (pytest).
+TWA APK (below). Tests: **197** node (quote the glob: `node --test "tests/*.test.js"`), **128** server (pytest).
 
 **Install**
 
@@ -384,6 +384,32 @@ Chrome at the HTTPS origin, rows A1–A10; Stage B = the LG V60 phone, rows B1�
   `cache: 'reload'` so a CDN `max-age` cannot stuff a new VERSION cache with old bytes).
 - `navigator.storage.persisted()` is false here; the label reads "may be cleared".
 
+**Fuel tab (2026-12-16)** — the second half of the driver console, inside the same app
+
+- Tabs under the header once signed in: `Routes | Fuel`. The Fuel tab opens `#screen-fuel`,
+  which first asks for the **fuel-log account** (separate user table — the two logins merge
+  in a later step; sign-up with the fuel sign-up code works from the same card).
+- After fuel sign-in: truck picker (active trucks, `last odometer` on file), Gallons,
+  `No odometer (tank sheet)` (disables the odometer field, sends `mileage: 0`), Odometer,
+  `Full tank`, Note, `Save fill`; a status line; a confirm box; `This week` / `This month`
+  totals (Mon–Sun week, calendar month, local time); the 12 most recent fills
+  (`Today 10:42 AM · 171 · 62.4 gal · 184,209 mi · 7.1 mpg`); `Sign out of Fuel`.
+- **Offline-first:** a fill is saved to IndexedDB first (`meta.fuelPending`, with a
+  `client_uuid`) and pushed on save / on opening the tab / on the browser `online` event —
+  fuel-log is idempotent on `client_uuid`, so retries never double-log. Queued fills read
+  `queued — will sync`.
+- **Confirm flow:** a suspicious fill (odometer jumped, odometer went backwards, big
+  gallons) answers 409 `confirm_required`; the tab shows the server's reasons and only
+  saves after `Save anyway` (`confirm: true` on the queued item). `Cancel` drops it.
+- **Transport:** the PWA calls `/api/fuel/*` on its OWN origin; the route-guide server
+  proxies that to the fuel-log API on `127.0.0.1:9120` (env `ROUTE_GUIDE_FUEL_API`
+  overrides). CSP stays `default-src 'self'`, fuel-log needs no CORS, and the proxy holds
+  no credentials — the client's own fuel token is passed through. fuel-log itself is
+  unchanged (v0.5.0) and keeps its NAS mirror.
+- **Not in the PWA (still in the Android app):** edit/delete, MPG dashboard, CSV reports,
+  truck/user admin. `401` on any fuel call drops the fuel token and asks for sign-in;
+  queued fills survive and push after re-signing in.
+
 **Sync semantics**
 
 - Pull = `/api/sync` (route, stops, locations, photos) into IndexedDB; push = a queue of
@@ -409,6 +435,9 @@ Chrome at the HTTPS origin, rows A1–A10; Stage B = the LG V60 phone, rows B1�
 
 - No stop check-off / progress while running a round.
 - No push notifications.
+- Fuel tab (v1): log + recent + week/month totals only; edit/delete, dashboard, CSV and
+  truck admin are still in the fuel-log Android app. Fuel has its own sign-in until the
+  accounts merge.
 - iOS unverified.
 - One route in the data (601-13), 9 stops. The picker lists every route the server has; a
   second route would show up with its own counts, but per-route mileage stays the `— mi`

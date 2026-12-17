@@ -53,9 +53,11 @@ test('theme-color meta matches the manifest theme_color', () => {
 
 test('app skeleton containers exist for the Task 5 screens', () => {
   for (const id of [
+    'tabs',
     'syncbar',
     'screen-login',
     'screen-routes',
+    'screen-fuel',
     'screen-download',
     'screen-stops',
     'screen-detail',

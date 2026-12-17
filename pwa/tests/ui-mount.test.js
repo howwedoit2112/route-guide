@@ -22,7 +22,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { mountUi, renderRoutes, renderUpdateBanner } from '../public/ui.js';
+import { mountUi, renderFuel, renderRoutes, renderUpdateBanner, setScreen } from '../public/ui.js';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
 
@@ -85,10 +85,74 @@ test('mountUi() builds the whole shell — the banner TDZ must never throw again
     'text and button must be inside the banner',
   );
 
-  for (const name of ['login', 'routes', 'download', 'stops', 'detail']) {
+  for (const name of ['login', 'routes', 'fuel', 'download', 'stops', 'detail']) {
     assert.ok(ui.screens[name], `screen-${name} must be wired`);
   }
   assert.ok(ui.bar.syncButton, 'the sync bar must be wired');
+  assert.ok(ui.tabs.routes && ui.tabs.fuel, 'the Routes | Fuel tabs must be wired');
+  assert.ok(ui.fuel.form && ui.fuel.signinForm, 'the Fuel tab must be wired');
+});
+
+test('setScreen toggles the tab strip and the active tab; login hides it', () => {
+  const ui = mountUi(makeDocument());
+  setScreen(ui, 'login');
+  assert.equal(ui.tabs.nav.hidden, true, 'no tabs before sign-in');
+  setScreen(ui, 'routes');
+  assert.equal(ui.tabs.nav.hidden, false);
+  assert.equal(ui.tabs.routes.className, 'tab active');
+  assert.equal(ui.tabs.fuel.className, 'tab');
+  setScreen(ui, 'fuel');
+  assert.equal(ui.tabs.fuel.className, 'tab active');
+  assert.equal(ui.tabs.routes.className, 'tab');
+  assert.equal(ui.screens.fuel.hidden, false);
+  assert.equal(ui.screens.routes.hidden, true);
+  setScreen(ui, 'stops');
+  assert.equal(ui.tabs.routes.className, 'tab active', 'the route sub-screens stay under the Routes tab');
+});
+
+test('renderFuel shows the fuel sign-in card, then the log view with rows and totals', () => {
+  const ui = mountUi(makeDocument());
+  renderFuel(ui, { signedIn: false, signinBusy: false, signinError: 'Wrong username or password.' });
+  assert.equal(ui.fuel.signin.hidden, false);
+  assert.equal(ui.fuel.logView.hidden, true);
+  assert.equal(ui.fuel.signinError.hidden, false);
+  assert.equal(ui.fuel.signinError.textContent, 'Wrong username or password.');
+
+  renderFuel(ui, {
+    signedIn: true,
+    me: { id: 1, username: 'derek', display_name: 'Derek' },
+    trucks: [{ id: 1, number: '171', label: null }, { id: 2, number: '190', label: null }],
+    selectedTruckId: 2,
+    lastOdoText: 'last odometer 102,311',
+    rows: [
+      { key: 'server-1', pending: false, text: 'Today 10:42 AM · 171 · 62.4 gal · 184,209 mi · 7.1 mpg' },
+      { key: 'pending-p1', pending: true, text: 'Today 10:40 AM · 190 · 41.5 gal · 102,400 mi · queued — will sync' },
+    ],
+    totalsText: 'This week: 110.4 gal · 2 fills · This month: 110.4 gal · 2 fills',
+    status: 'Fill saved.',
+    confirm: { reasons: ['That is 2,000 miles since the last fill.'] },
+    saveBusy: false,
+  });
+  assert.equal(ui.fuel.signin.hidden, true);
+  assert.equal(ui.fuel.logView.hidden, false);
+  assert.equal(ui.fuel.who.textContent, 'Signed in as Derek');
+  assert.equal(ui.fuel.truck.children.length, 2, 'one option per truck');
+  assert.equal(ui.fuel.truck.children[0].textContent, '171');
+  assert.equal(ui.fuel.truck.value, '2', 'the selected truck wins');
+  assert.equal(ui.fuel.lastOdo.textContent, 'last odometer 102,311');
+  assert.equal(ui.fuel.list.children.length, 2);
+  assert.equal(ui.fuel.list.children[1].className, 'fuel-row pending');
+  assert.match(ui.fuel.list.children[0].textContent, /62\.4 gal/);
+  assert.equal(ui.fuel.totals.textContent, 'This week: 110.4 gal · 2 fills · This month: 110.4 gal · 2 fills');
+  assert.equal(ui.fuel.status.textContent, 'Fill saved.');
+  assert.equal(ui.fuel.status.hidden, false);
+  assert.equal(ui.fuel.confirmBox.hidden, false);
+  assert.match(ui.fuel.confirmText.textContent, /Check before saving: That is 2,000 miles/);
+
+  renderFuel(ui, { signedIn: true, me: null, trucks: [], rows: [], totalsText: '' });
+  assert.equal(ui.fuel.confirmBox.hidden, true, 'no confirm block without a confirm');
+  assert.equal(ui.fuel.empty.hidden, false, 'empty list explains itself');
+  assert.equal(ui.fuel.truck.value, '', 'no trucks yet');
 });
 
 test('renderRoutes builds a picker card per route with the small detail line', () => {

@@ -17,6 +17,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
+import httpx
 from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -31,6 +32,9 @@ HERE = Path(__file__).resolve().parent
 # database while the populated one sat one directory over — indistinguishable
 # from data loss.
 DEFAULT_DB_PATH = HERE.parent / "data" / "route-guide.db"
+# The fuel-log API (fuel-log/server, the other half of the driver console)
+# listens here on the same box; /api/fuel/* on this server proxies to it.
+DEFAULT_FUEL_UPSTREAM = "http://127.0.0.1:9120"
 
 logger = logging.getLogger("route_guide.mirror")
 
@@ -151,7 +155,9 @@ def _mirror_target(configured: str | None) -> str | None:
     return value
 
 
-def create_app(db_path: str, mirror_target: str | None = None) -> FastAPI:
+def create_app(db_path: str, mirror_target: str | None = None,
+               fuel_upstream: str | None = None,
+               fuel_transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
     target = _mirror_target(
         mirror_target if mirror_target is not None
         else os.environ.get("ROUTE_GUIDE_MIRROR")
@@ -784,6 +790,56 @@ def create_app(db_path: str, mirror_target: str | None = None) -> FastAPI:
         else:
             state.record_failure(result.get("error") or "mirror failed")
         return result
+
+    # --- Fuel Log proxy (2026-12-16) --------------------------------------
+    # The PWA's CSP is `default-src 'self'`, so the Fuel tab cannot call
+    # fuel.trihardgaming.com cross-origin. It calls /api/fuel/* here and this
+    # server forwards to the fuel-log API on the same box (127.0.0.1:9120).
+    # Only the client's own Authorization header is forwarded — the proxy holds
+    # no fuel credentials, and the two apps keep their own sessions/DBs.
+    fuel_base = (
+        fuel_upstream
+        or os.environ.get("ROUTE_GUIDE_FUEL_API")
+        or DEFAULT_FUEL_UPSTREAM
+    ).rstrip("/")
+
+    @app.api_route("/api/fuel/{path:path}", methods=["GET", "POST", "PATCH", "DELETE"])
+    async def fuel_proxy(path: str, request: Request):
+        if ".." in path.split("/"):
+            return JSONResponse(status_code=404,
+                                content={"error": {"code": "not_found",
+                                                   "message": "No such fuel endpoint."}})
+        headers = {}
+        auth_header = request.headers.get("authorization")
+        if auth_header:
+            headers["authorization"] = auth_header
+        body = await request.body()
+        if body:
+            headers["content-type"] = request.headers.get("content-type", "application/json")
+        client_kwargs: dict[str, Any] = {"timeout": 30.0}
+        if fuel_transport is not None:
+            client_kwargs["transport"] = fuel_transport
+        try:
+            async with httpx.AsyncClient(**client_kwargs) as client:
+                upstream = await client.request(
+                    request.method,
+                    f"{fuel_base}/api/{path.lstrip('/')}",
+                    headers=headers,
+                    content=body or None,
+                    params=list(request.query_params.multi_items()),
+                )
+        except httpx.HTTPError:
+            return JSONResponse(status_code=502, content={
+                "error": {"code": "fuel_api_unreachable",
+                          "message": "Fuel service is not reachable right now."},
+            })
+        passthrough_headers = {}
+        disposition = upstream.headers.get("content-disposition")
+        if disposition:
+            passthrough_headers["content-disposition"] = disposition
+        media_type = (upstream.headers.get("content-type") or "application/json").split(";")[0].strip()
+        return Response(content=upstream.content, status_code=upstream.status_code,
+                        media_type=media_type, headers=passthrough_headers)
 
     # --- PWA public root (Task 1) ----------------------------------------
     # Pin I5: the served root is `pwa/public` — shipping files only. Mounting

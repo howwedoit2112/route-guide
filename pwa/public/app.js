@@ -30,6 +30,21 @@ import { orderStops } from './lib/order.js';
 import { incompleteLabel, isQuotaError, planDownloads, runDownloads } from './lib/plan.js';
 import { groupPhotos } from './lib/group.js';
 import { routeBundle, routeCached, routeStops, routeSummaries } from './lib/routes.js';
+import {
+  FUEL_API_PREFIX,
+  FUEL_META_KEYS,
+  buildFuelDraft,
+  fuelRowText,
+  fuelRows,
+  fuelSaveOutcome,
+  fuelSignInOutcome,
+  fuelSyncOutcome,
+  fuelTotals,
+  lastOdometerText,
+  monthRange,
+  totalsLine,
+  weekRange,
+} from './lib/fuel.js';
 import { SYNCBAR_INITIAL, syncBarState } from './lib/syncbar.js';
 import {
   ACTIONS,
@@ -53,6 +68,7 @@ import {
   mountUi,
   renderDetail,
   renderDownload,
+  renderFuel,
   renderLogin,
   renderOfflineBanner,
   renderRoutes,
@@ -64,6 +80,22 @@ import {
 
 const PAGE_SIZE = 160;
 
+function freshFuelState() {
+  return {
+    token: null,
+    snapshot: null,
+    pending: [],
+    truckId: null,
+    busy: false,
+    pushing: false,
+    signinBusy: false,
+    signinError: null,
+    status: '',
+    statusIsError: false,
+    confirm: null,
+  };
+}
+
 const state = {
   db: null,
   ui: null,
@@ -73,6 +105,7 @@ const state = {
   bundle: { me: null, routes: [], locations: [], stops: [], photos: [], queue: [], lastSyncAt: null },
   screen: 'login',
   routeId: null,
+  fuel: freshFuelState(),
   detail: { stopId: null, photos: [], location: null },
   busyLogin: false,
   busyDownload: false,
@@ -547,6 +580,7 @@ async function logout() {
   state.bundle = { me: null, routes: [], locations: [], stops: [], photos: [], queue: [], lastSyncAt: null };
   state.bar = { ...SYNCBAR_INITIAL };
   state.routeId = null;
+  state.fuel = freshFuelState();
   state.detail = { stopId: null, photos: [], location: null };
   state.saveStatus = '';
   syncPreviewUrls(previewController, []);
@@ -1175,9 +1209,340 @@ async function registerServiceWorker() {
   }
 }
 
+// ------------------------------------------------------------------ fuel ----
+
+async function loadFuelLocal() {
+  const [tokenRow, snapshotRow, pendingRow] = await Promise.all([
+    getRecord(state.db, STORE.META, FUEL_META_KEYS.token),
+    getRecord(state.db, STORE.META, FUEL_META_KEYS.snapshot),
+    getRecord(state.db, STORE.META, FUEL_META_KEYS.pending),
+  ]);
+  state.fuel.token = tokenRow && tokenRow.value ? tokenRow.value : null;
+  state.fuel.snapshot = snapshotRow && snapshotRow.value ? snapshotRow.value : null;
+  state.fuel.pending = Array.isArray(pendingRow && pendingRow.value) ? pendingRow.value : [];
+}
+
+function fuelSnapshot() {
+  const snap = state.fuel.snapshot;
+  return {
+    me: snap && snap.me ? snap.me : null,
+    trucks: snap && Array.isArray(snap.trucks) ? snap.trucks : [],
+    entries: snap && Array.isArray(snap.entries) ? snap.entries : [],
+  };
+}
+
+function apiFuel(path, { method = 'GET', body, token = state.fuel.token } = {}) {
+  return api(`${FUEL_API_PREFIX}${path}`, { method, body, token });
+}
+
+async function persistFuelPending() {
+  await putRecord(state.db, STORE.META, { key: FUEL_META_KEYS.pending, value: state.fuel.pending });
+}
+
+function activeTrucks(trucks) {
+  return trucks.filter((t) => t.is_active !== 0 && t.is_active !== false);
+}
+
+function selectedFuelTruckId(trucks) {
+  if (Number.isInteger(state.fuel.truckId) && trucks.some((t) => t.id === state.fuel.truckId)) {
+    return state.fuel.truckId;
+  }
+  return trucks.length ? trucks[0].id : null;
+}
+
+function renderFuelNow() {
+  const snap = fuelSnapshot();
+  const trucks = activeTrucks(snap.trucks);
+  const selectedId = selectedFuelTruckId(trucks);
+  const now = Date.now();
+  const allRows = fuelRows({
+    entries: snap.entries, pending: state.fuel.pending, trucks: snap.trucks, limit: 0,
+  });
+  const recent = allRows.slice(0, 12).map((row) => ({
+    key: row.key, pending: row.pending, text: fuelRowText(row, now),
+  }));
+  const week = fuelTotals(allRows, weekRange(now));
+  const month = fuelTotals(allRows, monthRange(now));
+  const totalsText = week.fills || month.fills
+    ? `${totalsLine('This week', week)} · ${totalsLine('This month', month)}`
+    : '';
+  renderFuel(state.ui, {
+    signedIn: !!state.fuel.token,
+    signinBusy: state.fuel.signinBusy,
+    signinError: state.fuel.signinError,
+    me: snap.me,
+    trucks,
+    selectedTruckId: selectedId,
+    lastOdoText: selectedId === null ? '' : lastOdometerText(allRows, selectedId),
+    rows: recent,
+    totalsText,
+    status: state.fuel.status,
+    statusIsError: state.fuel.statusIsError,
+    confirm: state.fuel.confirm,
+    saveBusy: state.fuel.busy,
+  });
+}
+
+async function showFuel() {
+  state.screen = 'fuel';
+  setScreen(state.ui, 'fuel');
+  state.ui.syncbar.hidden = !state.token;
+  renderFuelNow();
+  if (navigator.onLine !== false && state.fuel.token) {
+    await pushPendingFuel();
+    await refreshFuel();
+    if (state.screen === 'fuel') renderFuelNow();
+  }
+}
+
+async function refreshFuel() {
+  if (!state.fuel.token) return;
+  let res;
+  try {
+    res = await apiFuel('/sync');
+  } catch {
+    return; // offline: the cached snapshot stays
+  }
+  const outcome = fuelSyncOutcome(res.status, res.body);
+  if (outcome.kind === 'reauth') {
+    await fuelSessionExpired();
+    return;
+  }
+  if (outcome.kind !== 'ok' || !res.body) {
+    state.fuel.status = outcome.message || 'The fuel service had a problem — try again.';
+    state.fuel.statusIsError = true;
+    return;
+  }
+  state.fuel.snapshot = {
+    me: res.body.me || null,
+    trucks: res.body.trucks || [],
+    entries: res.body.entries || [],
+  };
+  await putRecord(state.db, STORE.META, { key: FUEL_META_KEYS.snapshot, value: state.fuel.snapshot });
+}
+
+async function fuelSessionExpired() {
+  state.fuel.token = null;
+  state.fuel.snapshot = null;
+  state.fuel.confirm = null;
+  state.fuel.status = '';
+  state.fuel.statusIsError = false;
+  state.fuel.signinError = 'Fuel sign-in expired — sign in again.';
+  await putRecord(state.db, STORE.META, { key: FUEL_META_KEYS.token, value: null });
+  await putRecord(state.db, STORE.META, { key: FUEL_META_KEYS.snapshot, value: null });
+}
+
+async function pushPendingFuel() {
+  if (state.fuel.pushing || state.fuel.confirm) return;
+  if (!state.fuel.token || navigator.onLine === false) return;
+  if (state.fuel.pending.length === 0) return;
+  state.fuel.pushing = true;
+  try {
+    for (const item of [...state.fuel.pending]) {
+      let res;
+      try {
+        res = await apiFuel('/entries', { method: 'POST', body: item });
+      } catch {
+        return; // no connection — the queue waits for the next online event
+      }
+      const outcome = fuelSaveOutcome(res.status, res.body);
+      if (outcome.kind === 'saved') {
+        state.fuel.pending = state.fuel.pending.filter((p) => p.client_uuid !== item.client_uuid);
+        await persistFuelPending();
+        state.fuel.confirm = null;
+        state.fuel.status = outcome.duplicate ? 'That fill was already saved.' : 'Fill saved.';
+        state.fuel.statusIsError = false;
+        continue;
+      }
+      if (outcome.kind === 'confirm') {
+        state.fuel.confirm = { clientUuid: item.client_uuid, reasons: outcome.reasons };
+        state.fuel.status = '';
+        state.fuel.statusIsError = false;
+        return; // wait for the driver's decision; later fills queue behind it
+      }
+      if (outcome.kind === 'reauth') {
+        await fuelSessionExpired();
+        return;
+      }
+      state.fuel.status = outcome.message;
+      state.fuel.statusIsError = true;
+      return; // stop; the fill stays queued
+    }
+  } finally {
+    state.fuel.pushing = false;
+  }
+}
+
+async function fuelSignIn(event) {
+  if (event) event.preventDefault();
+  if (state.fuel.signinBusy) return;
+  const ui = state.ui.fuel;
+  const username = ui.username.value.trim();
+  const password = ui.password.value;
+  const displayName = ui.displayName.value.trim();
+  const code = ui.signupCode.value.trim();
+  if (!username || !password) {
+    state.fuel.signinError = 'Enter your fuel username and password.';
+    renderFuelNow();
+    return;
+  }
+  state.fuel.signinBusy = true;
+  state.fuel.signinError = null;
+  renderFuelNow();
+  try {
+    const res = code
+      ? await apiFuel('/register', {
+        method: 'POST',
+        token: null,
+        body: { username, display_name: displayName || username, password, code },
+      })
+      : await apiFuel('/login', { method: 'POST', token: null, body: { username, password } });
+    const outcome = fuelSignInOutcome(res.status, res.body);
+    if (outcome.kind === 'ok') {
+      state.fuel.token = outcome.token;
+      await putRecord(state.db, STORE.META, { key: FUEL_META_KEYS.token, value: state.fuel.token });
+      state.fuel.snapshot = { me: outcome.user, trucks: [], entries: [] };
+      ui.password.value = '';
+      ui.signupCode.value = '';
+      state.fuel.status = '';
+      state.fuel.statusIsError = false;
+      await pushPendingFuel();
+      await refreshFuel();
+    } else {
+      state.fuel.signinError = outcome.message;
+    }
+  } catch {
+    state.fuel.signinError = 'Could not reach the fuel service — check the signal and try again.';
+  } finally {
+    state.fuel.signinBusy = false;
+    renderFuelNow();
+  }
+}
+
+async function saveFuel() {
+  if (state.fuel.busy || !state.fuel.token) return;
+  const ui = state.ui.fuel;
+  const trucks = activeTrucks(fuelSnapshot().trucks);
+  const draft = buildFuelDraft({
+    truckId: selectedFuelTruckId(trucks),
+    gallonsText: ui.gallons.value,
+    odometerText: ui.odometer.value,
+    noOdometer: ui.noOdometer.checked,
+    isFull: ui.fullTank.checked,
+    note: ui.note.value,
+    loggedAt: Date.now(),
+    clientUuid: uuid(),
+  });
+  if (!draft.ok) {
+    state.fuel.status = draft.error;
+    state.fuel.statusIsError = true;
+    renderFuelNow();
+    return;
+  }
+  state.fuel.pending = [...state.fuel.pending, draft.entry];
+  await persistFuelPending();
+  ui.gallons.value = '';
+  ui.odometer.value = '';
+  ui.note.value = '';
+  state.fuel.status = 'Saving…';
+  state.fuel.statusIsError = false;
+  state.fuel.busy = true;
+  renderFuelNow();
+  if (navigator.onLine === false) {
+    state.fuel.status = 'Saved on this device — will sync when online.';
+    state.fuel.busy = false;
+    renderFuelNow();
+    return;
+  }
+  await pushPendingFuel();
+  const stillQueued = state.fuel.pending.some((p) => p.client_uuid === draft.entry.client_uuid);
+  if (state.fuel.token && !state.fuel.confirm) await refreshFuel();
+  if (stillQueued && !state.fuel.confirm && state.fuel.token && !state.fuel.statusIsError) {
+    state.fuel.status = 'Saved on this device — will sync when online.';
+    state.fuel.statusIsError = false;
+  }
+  state.fuel.busy = false;
+  if (state.screen === 'fuel') renderFuelNow();
+}
+
+async function confirmFuelSave() {
+  const pendingConfirm = state.fuel.confirm;
+  if (!pendingConfirm) return;
+  const item = state.fuel.pending.find((p) => p.client_uuid === pendingConfirm.clientUuid);
+  state.fuel.confirm = null;
+  if (!item) {
+    renderFuelNow();
+    return;
+  }
+  item.confirm = true;
+  await persistFuelPending();
+  if (navigator.onLine === false) {
+    state.fuel.status = 'Saved on this device — will sync when online.';
+    state.fuel.statusIsError = false;
+    renderFuelNow();
+    return;
+  }
+  state.fuel.busy = true;
+  renderFuelNow();
+  await pushPendingFuel();
+  if (!state.fuel.confirm) await refreshFuel();
+  state.fuel.busy = false;
+  if (state.screen === 'fuel') renderFuelNow();
+}
+
+async function cancelFuelConfirm() {
+  const pendingConfirm = state.fuel.confirm;
+  if (!pendingConfirm) return;
+  state.fuel.confirm = null;
+  state.fuel.pending = state.fuel.pending.filter((p) => p.client_uuid !== pendingConfirm.clientUuid);
+  await persistFuelPending();
+  state.fuel.status = 'Fill not saved.';
+  state.fuel.statusIsError = false;
+  renderFuelNow();
+}
+
+async function fuelSignOut() {
+  const queued = state.fuel.pending.length;
+  if (queued > 0) {
+    const warning = `Sign out of Fuel and discard ${queued} unsaved fill${queued === 1 ? '' : 's'}?`;
+    if (!window.confirm(warning)) return;
+  }
+  const token = state.fuel.token;
+  try {
+    if (token) await apiFuel('/logout', { method: 'POST', token });
+  } catch {
+    // Best effort — local fuel state is cleared either way.
+  }
+  state.fuel = freshFuelState();
+  await putRecord(state.db, STORE.META, { key: FUEL_META_KEYS.token, value: null });
+  await putRecord(state.db, STORE.META, { key: FUEL_META_KEYS.snapshot, value: null });
+  await putRecord(state.db, STORE.META, { key: FUEL_META_KEYS.pending, value: [] });
+  renderFuelNow();
+}
+
 function wireEvents() {
   const ui = state.ui;
   ui.login.form.addEventListener('submit', handleLogin);
+  ui.tabs.routes.addEventListener('click', () => { showRoutes(); });
+  ui.tabs.fuel.addEventListener('click', () => { showFuel(); });
+  ui.fuel.signinForm.addEventListener('submit', fuelSignIn);
+  ui.fuel.form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    saveFuel();
+  });
+  ui.fuel.truck.addEventListener('change', () => {
+    const id = Number(ui.fuel.truck.value);
+    if (Number.isInteger(id) && id > 0) {
+      state.fuel.truckId = id;
+      renderFuelNow();
+    }
+  });
+  ui.fuel.noOdometer.addEventListener('change', () => {
+    ui.fuel.odometer.disabled = ui.fuel.noOdometer.checked;
+  });
+  ui.fuel.confirmSave.addEventListener('click', confirmFuelSave);
+  ui.fuel.confirmCancel.addEventListener('click', cancelFuelConfirm);
+  ui.fuel.signOut.addEventListener('click', fuelSignOut);
   ui.download.back.addEventListener('click', () => showRoutes());
   ui.download.start.addEventListener('click', startDownload);
   ui.download.continueButton.addEventListener('click', () => showStops());
@@ -1226,6 +1591,13 @@ function wireEvents() {
   window.addEventListener('online', () => {
     dispatch({ type: 'online' });
     syncAll();
+    if (state.token && state.fuel.token) {
+      pushPendingFuel()
+        .then(() => refreshFuel())
+        .then(() => {
+          if (state.screen === 'fuel') renderFuelNow();
+        });
+    }
   });
   window.addEventListener('offline', () => {
     dispatch({ type: 'offline' });
@@ -1251,6 +1623,7 @@ async function boot() {
   if (persistedRow) dispatch({ type: 'persisted', value: persistedRow.value === true });
 
   await loadBundle();
+  await loadFuelLocal();
   if (state.bundle.lastSyncAt) {
     state.bar = { ...state.bar, lastSyncAt: state.bundle.lastSyncAt };
   }

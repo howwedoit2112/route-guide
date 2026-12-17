@@ -21,7 +21,7 @@
 //     and the page reloads once on `controllerchange`. Nothing skips waiting
 //     at install; there is no auto-reload loop.
 
-const VERSION = 'v4';
+const VERSION = 'v5';
 const CACHE_PREFIX = 'route-guide-shell-';
 const CACHE = `${CACHE_PREFIX}${VERSION}`;
 
@@ -41,6 +41,7 @@ const PRECACHE = [
   '/icons/icon-maskable-512.png',
   '/icons/apple-touch-icon-180.png',
   '/lib/errors.js',
+  '/lib/fuel.js',
   '/lib/group.js',
   '/lib/order.js',
   '/lib/patch.js',

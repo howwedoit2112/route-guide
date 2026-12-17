@@ -10,7 +10,7 @@
 import { photoKey } from './lib/sync-merge.js';
 import { routeDetailLine } from './lib/routes.js';
 
-const SCREEN_NAMES = ['login', 'routes', 'download', 'stops', 'detail'];
+const SCREEN_NAMES = ['login', 'routes', 'fuel', 'download', 'stops', 'detail'];
 
 function el(doc, tag, options = {}) {
   const node = doc.createElement(tag);
@@ -35,6 +35,22 @@ function field(doc, labelText, input) {
 
 function button(doc, text, className = 'btn') {
   return el(doc, 'button', { className, text, attrs: { type: 'button' } });
+}
+
+function checkField(doc, labelText, input) {
+  const label = el(doc, 'label', { className: 'check' });
+  label.append(input, el(doc, 'span', { text: labelText }));
+  return label;
+}
+
+function buildTabs(doc, nav) {
+  nav.replaceChildren();
+  const routes = button(doc, 'Routes', 'tab');
+  const fuel = button(doc, 'Fuel', 'tab');
+  routes.dataset.tab = 'routes';
+  fuel.dataset.tab = 'fuel';
+  nav.append(routes, fuel);
+  return { nav, routes, fuel };
 }
 
 function buildSyncbar(doc, bar) {
@@ -89,6 +105,109 @@ function buildRoutes(doc, section) {
   empty.hidden = true;
   section.append(list, empty);
   return { list, empty };
+}
+
+function buildFuel(doc, section) {
+  // --- signed-out card: the fuel log has its own accounts (2026-12-16) ----
+  const signin = el(doc, 'div', { className: 'stack fuel-signin' });
+  const signinForm = el(doc, 'form', { className: 'stack', attrs: { novalidate: true } });
+  const username = el(doc, 'input', {
+    className: 'input',
+    attrs: { name: 'fuel_username', autocomplete: 'username', autocapitalize: 'none', required: true },
+  });
+  const password = el(doc, 'input', {
+    className: 'input',
+    attrs: { name: 'fuel_password', type: 'password', autocomplete: 'current-password', required: true },
+  });
+  const displayName = el(doc, 'input', {
+    className: 'input',
+    attrs: { name: 'fuel_display_name', autocomplete: 'off', placeholder: 'new accounts only' },
+  });
+  const signupCode = el(doc, 'input', {
+    className: 'input',
+    attrs: { name: 'fuel_signup_code', autocomplete: 'off', placeholder: 'new accounts only' },
+  });
+  const signinHint = el(doc, 'p', {
+    className: 'hint',
+    text: 'The fuel log has its own account. New here? Fill in your name and the sign-up code, then sign in once.',
+  });
+  const signinSubmit = el(doc, 'button', {
+    className: 'btn btn-primary',
+    text: 'Sign in to Fuel',
+    attrs: { type: 'submit' },
+  });
+  const signinError = el(doc, 'p', { className: 'error', attrs: { role: 'alert' } });
+  signinError.hidden = true;
+  signinForm.append(
+    field(doc, 'Username', username),
+    field(doc, 'Password', password),
+    field(doc, 'Name (new accounts)', displayName),
+    field(doc, 'Sign-up code (new accounts)', signupCode),
+    signinHint,
+    signinSubmit,
+    signinError,
+  );
+  signin.append(signinForm);
+
+  // --- signed-in log view -------------------------------------------------
+  const logView = el(doc, 'div', { className: 'stack fuel-log' });
+  const who = el(doc, 'p', { className: 'hint fuel-who', text: '' });
+  const form = el(doc, 'form', { className: 'stack', attrs: { novalidate: true } });
+  const truck = el(doc, 'select', { className: 'input', attrs: { name: 'fuel_truck' } });
+  const lastOdo = el(doc, 'p', { className: 'hint fuel-last-odo', text: '' });
+  const gallons = el(doc, 'input', {
+    className: 'input',
+    attrs: { name: 'fuel_gallons', type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: 'e.g. 62.4' },
+  });
+  const noOdometer = el(doc, 'input', { attrs: { name: 'fuel_no_odometer', type: 'checkbox' } });
+  const odometer = el(doc, 'input', {
+    className: 'input',
+    attrs: { name: 'fuel_odometer', type: 'text', inputmode: 'numeric', autocomplete: 'off', placeholder: 'dash reading' },
+  });
+  const fullTank = el(doc, 'input', { attrs: { name: 'fuel_full', type: 'checkbox' } });
+  fullTank.checked = true;
+  const note = el(doc, 'input', {
+    className: 'input',
+    attrs: { name: 'fuel_note', type: 'text', autocomplete: 'off', placeholder: 'optional' },
+  });
+  const save = el(doc, 'button', { className: 'btn btn-primary', text: 'Save fill', attrs: { type: 'submit' } });
+  const status = el(doc, 'p', { className: 'message fuel-status', attrs: { role: 'status' } });
+  status.hidden = true;
+
+  const confirmBox = el(doc, 'div', { className: 'stack fuel-confirm' });
+  const confirmText = el(doc, 'p', { className: 'fuel-confirm-text', text: '' });
+  const confirmSave = button(doc, 'Save anyway', 'btn btn-primary');
+  const confirmCancel = button(doc, 'Cancel', 'btn btn-ghost');
+  confirmBox.append(confirmText, confirmSave, confirmCancel);
+  confirmBox.hidden = true;
+
+  form.append(
+    field(doc, 'Truck', truck),
+    lastOdo,
+    field(doc, 'Gallons', gallons),
+    checkField(doc, 'No odometer (tank sheet)', noOdometer),
+    field(doc, 'Odometer', odometer),
+    checkField(doc, 'Full tank', fullTank),
+    field(doc, 'Note', note),
+    save,
+    status,
+    confirmBox,
+  );
+
+  const totals = el(doc, 'p', { className: 'fuel-totals', text: '' });
+  const recentTitle = el(doc, 'h3', { className: 'section-title', text: 'Recent' });
+  const list = el(doc, 'div', { className: 'fuel-list' });
+  const empty = el(doc, 'p', { className: 'hint' });
+  empty.hidden = true;
+  const signOut = button(doc, 'Sign out of Fuel', 'btn btn-small btn-ghost');
+  logView.append(who, form, totals, recentTitle, list, empty, signOut);
+
+  section.append(signin, logView);
+  return {
+    signin, signinForm, username, password, displayName, signupCode, signinSubmit, signinError,
+    logView, who, form, truck, lastOdo, gallons, noOdometer, odometer, fullTank, note, save,
+    status, confirmBox, confirmText, confirmSave, confirmCancel, totals, list, empty, signOut,
+  };
 }
 
 function buildDownload(doc, section) {
@@ -204,9 +323,11 @@ export function mountUi(doc = globalThis.document) {
   ui.offlineBanner = doc.getElementById('offline-banner');
   ui.updateBanner = buildUpdateBanner(doc);
 
+  ui.tabs = buildTabs(doc, doc.getElementById('tabs'));
   ui.bar = buildSyncbar(doc, ui.syncbar);
   ui.login = buildLogin(doc, ui.screens.login);
   ui.routes = buildRoutes(doc, ui.screens.routes);
+  ui.fuel = buildFuel(doc, ui.screens.fuel);
   ui.download = buildDownload(doc, ui.screens.download);
   ui.stops = buildStops(doc, ui.screens.stops);
   ui.stops.title = doc.getElementById('screen-stops-title');
@@ -222,9 +343,25 @@ export function setScreen(ui, name) {
   for (const key of SCREEN_NAMES) {
     if (ui.screens[key]) ui.screens[key].hidden = key !== name;
   }
+  if (ui.tabs) {
+    if (name === 'login') {
+      ui.tabs.nav.hidden = true;
+    } else {
+      ui.tabs.nav.hidden = false;
+      renderTabs(ui, name === 'fuel' ? 'fuel' : 'routes');
+    }
+  }
   const main = ui.doc.getElementById('main');
   if (main && typeof main.scrollIntoView === 'function') {
     main.scrollIntoView({ block: 'start' });
+  }
+}
+
+/** renderTabs(ui, active) — highlight the Routes or Fuel tab. */
+export function renderTabs(ui, active) {
+  if (!ui.tabs) return;
+  for (const key of ['routes', 'fuel']) {
+    if (ui.tabs[key]) ui.tabs[key].className = key === active ? 'tab active' : 'tab';
   }
 }
 
@@ -269,6 +406,90 @@ export function renderRoutes(ui, { summaries = [] } = {}) {
     card.append(head, detail, status);
     ui.routes.list.append(card);
   }
+}
+
+export function renderFuel(ui, {
+  signedIn = false,
+  signinBusy = false,
+  signinError = null,
+  me = null,
+  trucks = [],
+  selectedTruckId = null,
+  lastOdoText = '',
+  rows = [],
+  totalsText = '',
+  status = '',
+  statusIsError = false,
+  confirm = null,
+  saveBusy = false,
+} = {}) {
+  const fuel = ui.fuel;
+  fuel.signin.hidden = signedIn;
+  fuel.logView.hidden = !signedIn;
+
+  fuel.signinSubmit.disabled = signinBusy;
+  fuel.signinSubmit.textContent = signinBusy ? 'Signing in…' : 'Sign in to Fuel';
+  if (signinError) {
+    fuel.signinError.textContent = signinError;
+    fuel.signinError.hidden = false;
+  } else {
+    fuel.signinError.textContent = '';
+    fuel.signinError.hidden = true;
+  }
+  if (!signedIn) return;
+
+  fuel.who.textContent = me ? `Signed in as ${me.display_name || me.username}` : '';
+
+  fuel.truck.replaceChildren();
+  if (trucks.length === 0) {
+    const placeholder = el(ui.doc, 'option', { text: 'no trucks yet' });
+    placeholder.value = '';
+    fuel.truck.append(placeholder);
+    fuel.truck.value = '';
+  } else {
+    for (const t of trucks) {
+      const option = el(ui.doc, 'option', { text: t.label ? `${t.number} · ${t.label}` : String(t.number) });
+      option.value = String(t.id);
+      fuel.truck.append(option);
+    }
+    fuel.truck.value = String(selectedTruckId ?? trucks[0].id);
+  }
+  fuel.lastOdo.textContent = lastOdoText;
+
+  fuel.save.disabled = saveBusy;
+  fuel.save.textContent = saveBusy ? 'Saving…' : 'Save fill';
+
+  fuel.status.className = statusIsError ? 'message fuel-status fuel-status-error' : 'message fuel-status';
+  if (status) {
+    fuel.status.textContent = status;
+    fuel.status.hidden = false;
+  } else {
+    fuel.status.textContent = '';
+    fuel.status.hidden = true;
+  }
+
+  const reasons = confirm && Array.isArray(confirm.reasons) ? confirm.reasons : [];
+  if (confirm) {
+    fuel.confirmText.textContent = reasons.length
+      ? `Check before saving: ${reasons.join(' ')}`
+      : 'Check before saving: that fill looks unusual.';
+    fuel.confirmBox.hidden = false;
+  } else {
+    fuel.confirmText.textContent = '';
+    fuel.confirmBox.hidden = true;
+  }
+
+  fuel.totals.textContent = totalsText;
+
+  fuel.list.replaceChildren();
+  for (const row of rows) {
+    fuel.list.append(el(ui.doc, 'div', {
+      className: row.pending ? 'fuel-row pending' : 'fuel-row',
+      text: row.text,
+    }));
+  }
+  fuel.empty.hidden = rows.length > 0;
+  fuel.empty.textContent = rows.length ? '' : 'No fills yet.';
 }
 
 export function renderDownload(ui, {

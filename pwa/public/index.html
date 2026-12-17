@@ -18,6 +18,8 @@
 <body>
   <header id="app-header">
     <h1 id="app-title">Route Guide</h1>
+    <!-- Tabs: Routes | Fuel. Shown once signed in; setScreen() manages hidden. -->
+    <nav id="tabs" class="tabs" aria-label="Sections" hidden></nav>
     <!-- Sync bar: last sync, pending count, online/offline/paused, persistence
          status. Task 5 renders it from syncBarState(); empty until then. -->
     <div id="syncbar" role="status" aria-live="polite" hidden></div>
@@ -32,6 +34,10 @@
 
     <section id="screen-routes" class="screen" aria-labelledby="screen-routes-title" hidden>
       <h2 id="screen-routes-title">Routes</h2>
+    </section>
+
+    <section id="screen-fuel" class="screen" aria-labelledby="screen-fuel-title" hidden>
+      <h2 id="screen-fuel-title">Fuel</h2>
     </section>
 
     <section id="screen-download" class="screen" aria-labelledby="screen-download-title" hidden>

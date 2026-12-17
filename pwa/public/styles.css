@@ -46,6 +46,23 @@ body {
   font-size: 1.3rem;
 }
 
+/* Tabs: Routes | Fuel (2026-12-16). Shown once signed in. */
+.tabs { display: flex; gap: 8px; margin: 0 0 8px; }
+.tabs[hidden] { display: none; }
+.tab {
+  flex: 1;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--muted);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.tab.active { background: #2f6fb3; border-color: #3f86cf; color: var(--text); }
+
 #syncbar {
   display: flex;
   flex-wrap: wrap;
@@ -81,6 +98,7 @@ body {
 h2 { font-size: 1.25rem; margin: 4px 0 12px; }
 
 .stack { display: flex; flex-direction: column; gap: 12px; }
+.stack[hidden] { display: none; }
 
 .field { display: flex; flex-direction: column; gap: 4px; }
 .field-label { font-size: 0.9rem; color: var(--muted); }
@@ -167,6 +185,30 @@ h2 { font-size: 1.25rem; margin: 4px 0 12px; }
 .route-detail { color: var(--muted); font-size: 0.9rem; }
 .route-status { font-size: 0.85rem; color: var(--muted); }
 .route-status.saved { color: var(--ok); font-weight: 600; }
+
+/* Fuel tab (2026-12-16). */
+.check { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 0.95rem; }
+.check input[type="checkbox"] { width: 22px; height: 22px; accent-color: #2f6fb3; }
+.fuel-totals { color: var(--text); font-size: 0.9rem; margin: 4px 0; }
+.fuel-status-error { border-color: var(--bad); color: var(--bad); font-weight: 600; }
+.fuel-confirm {
+  border: 1px solid var(--warn);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--panel);
+}
+.fuel-confirm[hidden] { display: none; }
+.fuel-confirm-text { margin: 0; color: #ffe2b0; }
+.fuel-list { display: flex; flex-direction: column; gap: 8px; }
+.fuel-row {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+.fuel-row.pending { border-color: var(--warn); color: #ffe2b0; }
 
 .stop-card {
   display: flex;
