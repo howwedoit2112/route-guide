@@ -299,7 +299,7 @@ function showDownload(message = null) {
   const hasCopy = routeStopList().length > 0;
   renderDownload(state.ui, {
     status: hasCopy
-      ? `An offline copy of ${route.code} is saved on this device — download again to update it.`
+      ? `Download ${route.code} for offline use — map images and photos are saved to this device.`
       : `No copy of ${route.code} is saved on this device yet.`,
     done: 0,
     total: 0,
