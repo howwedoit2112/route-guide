@@ -1,1 +1,12 @@
-[]
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.trihardgaming.routeguide",
+      "sha256_cert_fingerprints": [
+        "14:12:80:D4:3B:BD:F0:C8:5F:8C:B5:96:BC:61:86:89:A7:A0:61:EE:D2:F0:00:61:BD:00:52:A9:39:C4:16:BD"
+      ]
+    }
+  }
+]

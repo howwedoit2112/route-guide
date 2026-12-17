@@ -326,3 +326,69 @@ worth surfacing, and v1 deliberately makes no code change to hide it. A future
 watcher should tell *stale with no writes* (expected, harmless) apart from *writes
 landing while the mirror fails* (a real problem — normally `error`, meaning the
 share is unreachable or the sentinel failed).
+
+## Android app (TWA)
+
+The PWA is packaged as a Trusted Web Activity with Google's `@bubblewrap/cli`
+**1.27.0** (Apache-2.0; Node ≥ 18, JDK 17 exactly, Android SDK build-tools 36.1.0).
+
+- **Build input (committed):** `pwa/twa/twa-manifest.json` — host, package id
+  `com.trihardgaming.routeguide`, versionCode/versionName, keystore path + alias. No passwords.
+- **Passwords:** `BUBBLEWRAP_KEYSTORE_PASSWORD` / `BUBBLEWRAP_KEY_PASSWORD` env, read from
+  `pwa/keystore/route-guide-twa.pass` (chmod 600, gitignored) — never in the manifest or repo.
+- **Generated project (gitignored):** `pwa/dist/twa/` — Gradle project + `manifest-checksum.txt`.
+- **Signed APK:** `pwa/dist/RouteGuide-1.0.0.apk`; AAB alongside in `pwa/dist/twa/`.
+
+### Environment pins (PC1)
+
+| what | where |
+|---|---|
+| JDK 17 | `D:\Unity\Editor\6000.3.26f1\Editor\Data\PlaybackEngines\AndroidPlayer\OpenJDK` (Temurin 17.0.18) |
+| Android SDK | **`D:\Android`** — a dedicated tree, NOT Unity's (`build-tools;36.1.0` installed there with `sdkmanager --sdk_root=D:\Android`) |
+| bubblewrap config | `%USERPROFILE%\.bubblewrap\config.json` → `{"jdkPath": "...", "androidSdkPath": "D:\\Android"}` |
+
+On this box the git-bash env sets `NODEFAULTCURRENTDIRECTORYINEXEPATH=1`, which makes
+bubblewrap's `gradlew.bat` spawn fail with `'gradlew.bat' is not recognized as an internal or
+external command`. Run the build with `env -u NODEFAULTCURRENTDIRECTORYINEXEPATH`.
+
+### Rebuild
+
+```bash
+cd pwa/dist/twa
+env -u NODEFAULTCURRENTDIRECTORYINEXEPATH \
+  BUBBLEWRAP_KEYSTORE_PASSWORD="$(cat ../../keystore/route-guide-twa.pass)" \
+  BUBBLEWRAP_KEY_PASSWORD="$(cat ../../keystore/route-guide-twa.pass)" \
+  npx --yes @bubblewrap/cli@1.27.0 build
+```
+
+After bumping `appVersionCode` / `appVersion` in `pwa/twa/twa-manifest.json`, copy it over
+`pwa/dist/twa/twa-manifest.json` and rewrite `pwa/dist/twa/manifest-checksum.txt` with the
+sha1 hex of the manifest file, or bubblewrap stops to ask about updating the project.
+`bubblewrap init` is interactive (≈20 prompts); the project was generated non-interactively
+with `@bubblewrap/core` (`TwaManifest.fromWebManifest()` → `TwaGenerator.createTwaProject()`),
+which writes the same files.
+
+### Keystore (the two-place rule)
+
+- `pwa/keystore/route-guide-twa.jks` — gitignored, next to `route-guide-twa.pass`
+- `\\192.168.50.28\AI\route-guide\twa-keystore\` — NAS copy (same two files)
+- alias `route-guide`, RSA 2048, 10,000 days; cert SHA-256
+  `14:12:80:D4:3B:BD:F0:C8:5F:8C:B5:96:BC:61:86:89:A7:A0:61:EE:D2:F0:00:61:BD:00:52:A9:39:C4:16:BD`
+- **Lose it = new signature = every device uninstalls/reinstalls.** It must never sit under
+  `pwa/public/`.
+- `pwa/public/.well-known/assetlinks.json` carries the fingerprint for
+  `com.trihardgaming.routeguide` (public info, committed). Google's
+  `digitalassetlinks.googleapis.com` `statements:list` returns the statement for
+  `https://routes.trihardgaming.com`.
+
+### Install / verify
+
+- Sideload: `adb install -r pwa/dist/RouteGuide-1.0.0.apk` (or transfer and tap).
+- Launch: `adb shell am start -n com.trihardgaming.routeguide/.LauncherActivity`.
+- On the V60 (LineageOS 23.2, Brave 1.101.66 as the host browser) it opens fullscreen with no
+  URL bar (`display-mode: standalone` true); first launch shows Brave's "Running in Brave"
+  snackbar. In airplane mode the stop list and thumbnails still load.
+- **Storage:** the TWA shares the host browser's storage for the origin — the TWA page and the
+  Brave PWA tab carried the same token and the same `lastSyncAt` (checked over CDP on both
+  targets). A driver who logged in and downloaded in the browser therefore needs no second
+  download inside the APK.

@@ -107,3 +107,29 @@ _appended during execution with dates — anomalies are findings, not failures t
   queue. Cosmetic; not a row failure.
 
 
+
+## Task 8 — TWA APK (device verify, 2026-12-16, LG V60)
+
+| Check | Result |
+|---|---|
+| Build | `@bubblewrap/cli` 1.27.0 (JDK 17.0.18, SDK `D:\Android`, build-tools 36.1.0) → `pwa/dist/RouteGuide-1.0.0.apk` (1.2 MB) + `app-release-bundle.aab` |
+| Identity | `aapt2 dump badging`: package `com.trihardgaming.routeguide`, versionCode 1, versionName 1.0.0, label "Route Guide", minSdk 24, targetSdk 36 |
+| Signature | `apksigner verify`: SHA-256 `14:12:80:D4:3B:BD:F0:…:16:BD` = the assetlinks fingerprint |
+| Asset Links | `digitalassetlinks.googleapis.com` `statements:list` returns the delegate statement for `https://routes.trihardgaming.com` → `com.trihardgaming.routeguide` |
+| Install + launch | `adb install -r` → `am start -n com.trihardgaming.routeguide/.LauncherActivity` → **fullscreen, no URL bar**, `matchMedia('(display-mode: standalone)').matches === true`; first launch shows Brave's "Running in Brave" snackbar (host browser = Brave 1.101.66, no Chrome / no Play Services on this build) |
+| Offline | airplane mode → relaunch TWA → "Offline — showing what is saved on this device." + 9 stop cards with thumbnails |
+| Storage | **shared with the host browser**: the TWA page and the Brave PWA tab carried the same token suffix and the same `lastSyncAt` (CDP on both targets). The plan's I6.4 assumption that "a TWA runs in the APK's own storage partition" is **not true with Brave** — a browser-gate download carries into the TWA and vice versa |
+
+Anomalies (TWA build):
+
+- `bubblewrap init` is fully interactive; the project was generated non-interactively through
+  `@bubblewrap/core` (`TwaManifest.fromWebManifest` → `TwaGenerator.createTwaProject`), then
+  `bubblewrap build` ran non-interactively with passwords from env vars.
+- git-bash exports `NODEFAULTCURRENTDIRECTORYINEXEPATH=1`; bubblewrap's `gradlew.bat` spawn then
+  fails `'gradlew.bat' is not recognized` — the build needs
+  `env -u NODEFAULTCURRENTDIRECTORYINEXEPATH`.
+- SDK `D:\Android` had build-tools 34/35 only; bubblewrap pins **36.1.0** and its own
+  auto-install looks for `D:\Android\bin\sdkmanager` (missing) — installed directly with
+  `cmdline-tools\latest\bin\sdkmanager.bat --sdk_root=D:\Android "build-tools;36.1.0"`.
+- `~/.bubblewrap/config.json` paths must use escaped backslashes or single forward slashes;
+  a naive `printf` produced invalid JSON (`Bad escaped character` at every command).
