@@ -29,6 +29,7 @@ import { blobKeysForPhoto, isDeleted, mergeBundle, photoKey } from './lib/sync-m
 import { orderStops } from './lib/order.js';
 import { incompleteLabel, isQuotaError, planDownloads, runDownloads } from './lib/plan.js';
 import { groupPhotos } from './lib/group.js';
+import { routeBundle, routeCached, routeStops, routeSummaries } from './lib/routes.js';
 import { SYNCBAR_INITIAL, syncBarState } from './lib/syncbar.js';
 import {
   ACTIONS,
@@ -54,6 +55,7 @@ import {
   renderDownload,
   renderLogin,
   renderOfflineBanner,
+  renderRoutes,
   renderStops,
   renderSyncBar,
   renderUpdateBanner,
@@ -70,6 +72,7 @@ const state = {
   bar: { ...SYNCBAR_INITIAL },
   bundle: { me: null, routes: [], locations: [], stops: [], photos: [], queue: [], lastSyncAt: null },
   screen: 'login',
+  routeId: null,
   detail: { stopId: null, photos: [], location: null },
   busyLogin: false,
   busyDownload: false,
@@ -200,10 +203,23 @@ function liveStops() {
   return state.bundle.stops.filter((stop) => !isDeleted(stop));
 }
 
+/** The stops the current route owns — every list/detail render is scoped to it. */
+function routeStopList() {
+  return routeStops(state.bundle.stops, state.routeId);
+}
+
+function currentRoute() {
+  return state.bundle.routes.find((row) => row.id === state.routeId) || null;
+}
+
+async function haveBlobIds() {
+  return (await getAllRecords(state.db, STORE.BLOBS)).map((row) => row.blobId);
+}
+
 function indexes() {
   return {
     locations: new Map(state.bundle.locations.map((row) => [row.id, row])),
-    stops: new Map(liveStops().map((row) => [row.id, row])),
+    stops: new Map(routeStopList().map((row) => [row.id, row])),
   };
 }
 
@@ -237,15 +253,54 @@ function showLogin(message = null) {
   updateBanner();
 }
 
+async function showRoutes() {
+  state.screen = 'routes';
+  setScreen(state.ui, 'routes');
+  state.ui.syncbar.hidden = !state.token;
+  state.detail = { stopId: null, photos: [], location: null };
+  syncPreviewUrls(previewController, []);
+  const summaries = routeSummaries({
+    routes: state.bundle.routes,
+    stops: state.bundle.stops,
+    locations: state.bundle.locations,
+    photos: state.bundle.photos,
+    haveBlobIds: await haveBlobIds(),
+  });
+  renderRoutes(state.ui, { summaries });
+  renderSyncBar(state.ui, state.bar);
+  updatePending();
+  updateBanner();
+}
+
+async function openRoute(routeId) {
+  const route = state.bundle.routes.find((row) => row.id === routeId);
+  if (!route) {
+    await showRoutes();
+    return;
+  }
+  state.routeId = routeId;
+  state.detail = { stopId: null, photos: [], location: null };
+  if (routeCached(route, state.bundle, await haveBlobIds())) {
+    await showStops();
+  } else {
+    showDownload();
+  }
+}
+
 function showDownload(message = null) {
+  const route = currentRoute();
+  if (!route) {
+    showRoutes();
+    return;
+  }
   state.screen = 'download';
   setScreen(state.ui, 'download');
   state.ui.syncbar.hidden = !state.token;
-  const hasCopy = liveStops().length > 0;
+  const hasCopy = routeStopList().length > 0;
   renderDownload(state.ui, {
     status: hasCopy
-      ? 'An offline copy is saved on this device — download again to update it.'
-      : 'No route is saved on this device yet.',
+      ? `An offline copy of ${route.code} is saved on this device — download again to update it.`
+      : `No copy of ${route.code} is saved on this device yet.`,
     done: 0,
     total: 0,
     message,
@@ -302,9 +357,14 @@ const previewController = {
 };
 
 async function showStops() {
-  const stops = orderStops(liveStops());
+  const route = currentRoute();
+  if (!route) {
+    await showRoutes();
+    return;
+  }
+  const stops = orderStops(routeStopList());
   const { locations } = indexes();
-  const groups = groupPhotos(liveStops(), state.bundle.photos);
+  const groups = groupPhotos(routeStopList(), state.bundle.photos);
   const pendingEdits = new Map();
   for (const item of state.bundle.queue) {
     if (item.kind === 'edit') pendingEdits.set(item.stop_id, (pendingEdits.get(item.stop_id) || 0) + 1);
@@ -315,7 +375,9 @@ async function showStops() {
   state.screen = 'stops';
   setScreen(state.ui, 'stops');
   state.ui.syncbar.hidden = !state.token;
-  renderStops(state.ui, { stops, locations, groups, pendingEdits, thumbTiles });
+  renderStops(state.ui, {
+    stops, locations, groups, pendingEdits, thumbTiles, routeCode: route.code,
+  });
   renderSyncBar(state.ui, state.bar);
   updatePending();
   updateBanner();
@@ -330,13 +392,13 @@ async function findPhotoBlob(photo) {
 }
 
 async function openDetail(stopId, { keepStatus = false } = {}) {
-  const stop = state.bundle.stops.find((row) => row.id === stopId && !isDeleted(row));
+  const stop = routeStopList().find((row) => row.id === stopId);
   if (!stop) {
     await showStops();
     return;
   }
   const location = state.bundle.locations.find((row) => row.id === stop.location_id) || null;
-  const groups = groupPhotos(liveStops(), state.bundle.photos);
+  const groups = groupPhotos(routeStopList(), state.bundle.photos);
   const photos = groups.byStop[stop.id] || [];
   const keys = photos.map((photo) => photo.key || photoKey(photo));
 
@@ -382,7 +444,8 @@ async function openDetail(stopId, { keepStatus = false } = {}) {
 }
 
 async function refreshScreen() {
-  if (state.screen === 'stops') await showStops();
+  if (state.screen === 'routes') await showRoutes();
+  else if (state.screen === 'stops') await showStops();
   else if (state.screen === 'detail' && state.detail.stopId !== null) {
     await openDetail(state.detail.stopId, { keepStatus: true });
   }
@@ -450,12 +513,8 @@ async function handleLogin(event) {
 
 async function afterLogin() {
   await loadBundle();
-  if (liveStops().length > 0) {
-    await showStops();
-    await syncAll();
-  } else {
-    showDownload();
-  }
+  await showRoutes();
+  await syncAll();
 }
 
 async function logout() {
@@ -487,6 +546,7 @@ async function logout() {
   state.me = null;
   state.bundle = { me: null, routes: [], locations: [], stops: [], photos: [], queue: [], lastSyncAt: null };
   state.bar = { ...SYNCBAR_INITIAL };
+  state.routeId = null;
   state.detail = { stopId: null, photos: [], location: null };
   state.saveStatus = '';
   syncPreviewUrls(previewController, []);
@@ -526,11 +586,16 @@ async function markSynced(at = Date.now()) {
 
 async function startDownload() {
   if (!state.token) return;
+  const route = currentRoute();
+  if (!route) {
+    await showRoutes();
+    return;
+  }
   if (navigator.onLine === false) {
     renderDownload(state.ui, {
       status: 'Offline — connect to the network to download.',
       message: 'The route already saved on this device still works.',
-      showContinue: liveStops().length > 0,
+      showContinue: routeStopList().length > 0,
     });
     return;
   }
@@ -543,13 +608,13 @@ async function startDownload() {
     renderDownload(state.ui, {
       status: 'Not enough space on this device.',
       message: `About ${mb(Math.max(0, estimate.quota - estimate.usage))} MB free — free up space, then download again.`,
-      showContinue: liveStops().length > 0,
+      showContinue: routeStopList().length > 0,
     });
     state.busyDownload = false;
     return;
   }
 
-  renderDownload(state.ui, { busy: true, status: 'Fetching the route…', done: 0, total: 0 });
+  renderDownload(state.ui, { busy: true, status: `Fetching ${route.code}…`, done: 0, total: 0 });
   try {
     const res = await api('/api/sync');
     const verdict = classifyResult(res.status, res.body, res.headers);
@@ -569,11 +634,7 @@ async function startDownload() {
     await pullOnce(res.body);
     await markSynced();
 
-    const haveIds = (await getAllRecords(state.db, STORE.BLOBS)).map((row) => row.blobId);
-    const plan = planDownloads(
-      { locations: state.bundle.locations, photos: state.bundle.photos },
-      haveIds,
-    );
+    const plan = planDownloads(routeBundle(currentRoute(), state.bundle), await haveBlobIds());
     const total = plan.total;
     let done = plan.stored;
 
@@ -616,7 +677,7 @@ async function startDownload() {
       renderDownload(state.ui, {
         status: `Session expired at ${done} of ${total}.`,
         message: 'Sign in again, then download the rest.',
-        showContinue: liveStops().length > 0,
+        showContinue: routeStopList().length > 0,
       });
       return;
     }
@@ -629,7 +690,7 @@ async function startDownload() {
       renderDownload(state.ui, {
         status: `Not enough space — stopped at ${done} of ${total}.`,
         message: `Free up space on this device, then download again.${free}`,
-        showContinue: liveStops().length > 0,
+        showContinue: routeStopList().length > 0,
       });
       return;
     }
@@ -665,7 +726,7 @@ async function startDownload() {
       message: isQuotaError(error)
         ? 'Not enough space on this device — free up space and try again.'
         : 'Check the signal and try again.',
-      showContinue: liveStops().length > 0,
+      showContinue: routeStopList().length > 0,
     });
   } finally {
     state.busyDownload = false;
@@ -1117,8 +1178,10 @@ async function registerServiceWorker() {
 function wireEvents() {
   const ui = state.ui;
   ui.login.form.addEventListener('submit', handleLogin);
+  ui.download.back.addEventListener('click', () => showRoutes());
   ui.download.start.addEventListener('click', startDownload);
   ui.download.continueButton.addEventListener('click', () => showStops());
+  ui.stops.back.addEventListener('click', () => showRoutes());
   ui.stops.refresh.addEventListener('click', () => {
     showDownload('Download again to refresh the offline copy.');
   });
@@ -1145,6 +1208,13 @@ function wireEvents() {
       if (file) await handleCapturedFile(file);
     });
   }
+
+  ui.routes.list.addEventListener('click', (event) => {
+    const card = event.target.closest('.route-card');
+    if (!card) return;
+    const id = Number(card.dataset.routeId);
+    if (Number.isInteger(id)) openRoute(id);
+  });
 
   ui.stops.list.addEventListener('click', (event) => {
     const card = event.target.closest('.stop-card');
@@ -1187,12 +1257,8 @@ async function boot() {
 
   if (state.token) {
     state.ui.syncbar.hidden = false;
-    if (liveStops().length > 0) {
-      await showStops();
-      if (navigator.onLine !== false) await syncAll();
-    } else {
-      showDownload();
-    }
+    await showRoutes();
+    if (navigator.onLine !== false) await syncAll();
   } else {
     showLogin(navigator.onLine === false ? 'Offline — sign in needs the network once.' : null);
   }

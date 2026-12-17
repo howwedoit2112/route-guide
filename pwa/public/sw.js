@@ -21,7 +21,7 @@
 //     and the page reloads once on `controllerchange`. Nothing skips waiting
 //     at install; there is no auto-reload loop.
 
-const VERSION = 'v3';
+const VERSION = 'v4';
 const CACHE_PREFIX = 'route-guide-shell-';
 const CACHE = `${CACHE_PREFIX}${VERSION}`;
 
@@ -47,6 +47,7 @@ const PRECACHE = [
   '/lib/plan.js',
   '/lib/queue.js',
   '/lib/resize.js',
+  '/lib/routes.js',
   '/lib/syncbar.js',
   '/lib/sync-merge.js',
   '/lib/urls.js',

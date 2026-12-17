@@ -55,6 +55,7 @@ test('app skeleton containers exist for the Task 5 screens', () => {
   for (const id of [
     'syncbar',
     'screen-login',
+    'screen-routes',
     'screen-download',
     'screen-stops',
     'screen-detail',

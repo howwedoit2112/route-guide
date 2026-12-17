@@ -22,7 +22,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { mountUi, renderUpdateBanner } from '../public/ui.js';
+import { mountUi, renderRoutes, renderUpdateBanner } from '../public/ui.js';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
 
@@ -85,10 +85,39 @@ test('mountUi() builds the whole shell — the banner TDZ must never throw again
     'text and button must be inside the banner',
   );
 
-  for (const name of ['login', 'download', 'stops', 'detail']) {
+  for (const name of ['login', 'routes', 'download', 'stops', 'detail']) {
     assert.ok(ui.screens[name], `screen-${name} must be wired`);
   }
   assert.ok(ui.bar.syncButton, 'the sync bar must be wired');
+});
+
+test('renderRoutes builds a picker card per route with the small detail line', () => {
+  const ui = mountUi(makeDocument());
+  renderRoutes(ui, {
+    summaries: [
+      { id: 1, code: '601-13', name: '601-13', stopCount: 9, pickupCount: 6, mileage: null, cached: true },
+      { id: 2, code: '601-14', name: '601-14', stopCount: 1, pickupCount: 1, mileage: null, cached: false },
+    ],
+  });
+  assert.equal(ui.routes.list.children.length, 2, 'one card per route');
+  const [first, second] = ui.routes.list.children;
+  assert.equal(first.dataset.routeId, '1', 'the card carries the route id for the tap handler');
+  const texts = first.children.flatMap((node) => node.children ? [node, ...node.children] : [node])
+    .map((node) => node.textContent);
+  assert.ok(texts.includes('601-13'), 'the card shows the route code');
+  assert.ok(texts.includes('9 stops · 6 pickups · — mi'), 'the small detail line shows counts + mileage placeholder');
+  assert.ok(texts.includes('✓ saved for offline'), 'a cached route says so');
+
+  const secondTexts = second.children
+    .flatMap((node) => node.children ? [node, ...node.children] : [node])
+    .map((node) => node.textContent);
+  assert.ok(secondTexts.includes('1 stop · 1 pickup · — mi'), 'singular forms');
+  assert.ok(secondTexts.includes('not downloaded — needs signal'), 'an uncached route says so');
+  assert.equal(ui.routes.empty.hidden, true, 'no empty hint when there are routes');
+
+  renderRoutes(ui, { summaries: [] });
+  assert.equal(ui.routes.list.children.length, 0);
+  assert.equal(ui.routes.empty.hidden, false, 'an empty list explains itself');
 });
 
 test('renderUpdateBanner toggles the banner both ways (visibility is not sticky)', () => {

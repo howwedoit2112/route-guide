@@ -8,8 +8,9 @@
 // does not allow blob: image URLs.
 
 import { photoKey } from './lib/sync-merge.js';
+import { routeDetailLine } from './lib/routes.js';
 
-const SCREEN_NAMES = ['login', 'download', 'stops', 'detail'];
+const SCREEN_NAMES = ['login', 'routes', 'download', 'stops', 'detail'];
 
 function el(doc, tag, options = {}) {
   const node = doc.createElement(tag);
@@ -82,7 +83,18 @@ function buildLogin(doc, section) {
   return { form, username, password, signupCode, submit, error, hint };
 }
 
+function buildRoutes(doc, section) {
+  const list = el(doc, 'div', { className: 'route-list' });
+  const empty = el(doc, 'p', { className: 'hint' });
+  empty.hidden = true;
+  section.append(list, empty);
+  return { list, empty };
+}
+
 function buildDownload(doc, section) {
+  const back = button(doc, '← Routes', 'btn btn-small btn-ghost');
+  const toolbar = el(doc, 'div', { className: 'toolbar' });
+  toolbar.append(back);
   const status = el(doc, 'p', { className: 'download-status', text: 'No route is saved on this device yet.' });
   const progress = el(doc, 'progress', { className: 'progress', attrs: { max: 1, value: 0 } });
   const detail = el(doc, 'p', { className: 'hint', text: '' });
@@ -96,19 +108,20 @@ function buildDownload(doc, section) {
   const continueButton = button(doc, 'Continue offline', 'btn btn-ghost');
   continueButton.hidden = true;
 
-  section.append(status, progress, detail, message, start, continueButton);
-  return { status, progress, detail, message, start, continueButton };
+  section.append(toolbar, status, progress, detail, message, start, continueButton);
+  return { back, status, progress, detail, message, start, continueButton };
 }
 
 function buildStops(doc, section) {
   const toolbar = el(doc, 'div', { className: 'toolbar' });
+  const back = button(doc, '← Routes', 'btn btn-small btn-ghost');
   const refresh = button(doc, 'Update offline copy', 'btn btn-small btn-ghost');
-  toolbar.append(refresh);
+  toolbar.append(back, refresh);
   const list = el(doc, 'div', { className: 'stop-list' });
   const empty = el(doc, 'p', { className: 'hint' });
   empty.hidden = true;
   section.append(toolbar, list, empty);
-  return { refresh, list, empty };
+  return { back, refresh, list, empty };
 }
 
 function buildDetail(doc, section) {
@@ -193,8 +206,10 @@ export function mountUi(doc = globalThis.document) {
 
   ui.bar = buildSyncbar(doc, ui.syncbar);
   ui.login = buildLogin(doc, ui.screens.login);
+  ui.routes = buildRoutes(doc, ui.screens.routes);
   ui.download = buildDownload(doc, ui.screens.download);
   ui.stops = buildStops(doc, ui.screens.stops);
+  ui.stops.title = doc.getElementById('screen-stops-title');
   ui.detail = buildDetail(doc, ui.screens.detail);
   ui.detail.title = doc.getElementById('screen-detail-title');
 
@@ -224,6 +239,35 @@ export function renderLogin(ui, { busy = false, error = null } = {}) {
   } else {
     ui.login.error.textContent = '';
     ui.login.error.hidden = true;
+  }
+}
+
+export function renderRoutes(ui, { summaries = [] } = {}) {
+  ui.routes.list.replaceChildren();
+  ui.routes.empty.hidden = summaries.length > 0;
+  ui.routes.empty.textContent = summaries.length
+    ? ''
+    : 'No routes saved on this device yet — connect and sync to fetch them.';
+
+  for (const summary of summaries) {
+    const card = el(ui.doc, 'button', {
+      className: 'route-card',
+      attrs: { type: 'button' },
+    });
+    card.dataset.routeId = String(summary.id);
+
+    const head = el(ui.doc, 'span', { className: 'route-head' });
+    head.append(
+      el(ui.doc, 'span', { className: 'route-code', text: summary.code }),
+      el(ui.doc, 'span', { className: 'route-chevron', text: '›', attrs: { 'aria-hidden': 'true' } }),
+    );
+    const detail = el(ui.doc, 'span', { className: 'route-detail', text: routeDetailLine(summary) });
+    const status = el(ui.doc, 'span', {
+      className: summary.cached ? 'route-status saved' : 'route-status',
+      text: summary.cached ? '✓ saved for offline' : 'not downloaded — needs signal',
+    });
+    card.append(head, detail, status);
+    ui.routes.list.append(card);
   }
 }
 
@@ -261,7 +305,9 @@ function stopTitle(stop, location) {
 
 export function renderStops(ui, {
   stops = [], locations = new Map(), groups = null, pendingEdits = new Map(), thumbTiles = new Map(),
+  routeCode = null,
 } = {}) {
+  if (ui.stops.title) ui.stops.title.textContent = routeCode ? `Stops — ${routeCode}` : 'Stops';
   ui.stops.list.replaceChildren();
   ui.stops.empty.hidden = stops.length > 0;
   ui.stops.empty.textContent = stops.length

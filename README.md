@@ -343,11 +343,11 @@ v1** — the `ok` / `stale` / `error` enum plus this note is the whole contract.
 
 Driver-facing client in `pwa/public/` (vanilla ESM, IndexedDB, service worker), served by
 the API at `/` — installable from `https://routes.trihardgaming.com` in a browser or as the
-TWA APK (below). Tests: **171** node (`cd pwa && node --test`), **114** server (pytest).
+TWA APK (below). Tests: **179** node (quote the glob: `node --test "tests/*.test.js"`), **117** server (pytest).
 
 **Install**
 
-- Android + Chromium: open the URL → sign in → "Download for offline" → browser menu →
+- Android + Chromium: open the URL → sign in → pick a route → "Download for offline" → browser menu →
   Install / Add to home screen. Verified 2026-12-16 on the LG V60 (Brave 1.101.66,
   LineageOS 23.2, no Play Services): home-screen icon that launches
   `display-mode: standalone`, no URL bar. (No Play Services on that build, so Android gives
@@ -359,7 +359,13 @@ TWA APK (below). Tests: **171** node (`cd pwa && node --test`), **114** server (
 Chrome at the HTTPS origin, rows A1–A10; Stage B = the LG V60 phone, rows B1–B5; both run
 2026-12-15/16, all PASS except B4 = eviction not observed, closed against A7).
 
-- "Download for offline" → "Downloaded 9 of 9."; stop list, directions, notes and
+- **Route picker (2026-12-16):** after sign-in / launch the app lands on the Routes screen, one
+  card per route, with a small detail line `9 stops · 6 pickups · — mi` and
+  `✓ saved for offline` / `not downloaded — needs signal`. Tapping a route opens its filtered
+  stop list (`← Routes` back); an undownloaded route opens its per-route download first.
+  Mileage is a **placeholder** (`— mi`): `routes` has no mileage column and three stops (yard,
+  Conrad, Shuler) have no coordinates, so no honest number exists yet.
+- "Download for offline" (per route) → "Downloaded 9 of 9."; stop list, directions, notes and
   thumbnails render offline in route order (yard first, delivery plant last).
 - Stop detail: approach badge, map thumbnail (or a "no map location" placeholder / an
   "approx — verify on site" band — never an invented map), "Open in Maps" (needs signal by
@@ -369,8 +375,8 @@ Chrome at the HTTPS origin, rows A1–A10; Stage B = the LG V60 phone, rows B1�
   ("photo saved on this device — will upload when online").
 - Partial download says "incomplete — N of M" — never 6 of 9 presented as whole; a map
   thumbnail the server cannot serve is skipped and reported.
-- Cleared site data / fresh install: "No route is saved on this device yet." — never an
-  empty stop list.
+- Cleared site data / fresh install: the Routes screen shows "No routes saved on this
+  device yet — connect and sync to fetch them." — never an empty stop list.
 - Sign out clears the token and all local stores; with unsynced work it asks first
   ("Sign out and discard 1 unsynced item? They are only on this device.").
 - New shell version: banner "A new version is ready — Reload for update"; the worker only
@@ -404,7 +410,10 @@ Chrome at the HTTPS origin, rows A1–A10; Stage B = the LG V60 phone, rows B1�
 - No stop check-off / progress while running a round.
 - No push notifications.
 - iOS unverified.
-- One route (601-13), 9 stops — no multi-route UI yet.
+- One route in the data (601-13), 9 stops. The picker lists every route the server has; a
+  second route would show up with its own counts, but per-route mileage stays the `— mi`
+  placeholder until the schema carries a number. `/api/sync` still pulls every route's text
+  data; only the blob download is per-route.
 
 ## Android app (TWA)
 

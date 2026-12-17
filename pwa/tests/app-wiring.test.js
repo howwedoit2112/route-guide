@@ -79,3 +79,22 @@ test('the tombstone predicate is imported, not re-typed (M4)', () => {
   assert.match(app, /import \{[^}]*\bisDeleted\b[^}]*\} from '\.\/lib\/sync-merge\.js'/);
   assert.doesNotMatch(app, /deleted\s*[!=]==?\s*1\b/, 'app.js must not compare `deleted` itself');
 });
+
+test('the app lands on the route picker and narrows stops through lib/routes.js', () => {
+  assert.match(
+    app,
+    /import \{[^}]*\brouteSummaries\b[^}]*\} from '\.\/lib\/routes\.js'/,
+    'the picker summaries must come from the tested lib module',
+  );
+  assert.match(
+    app,
+    /function routeStopList\(\)\s*\{\s*return routeStops\(state\.bundle\.stops, state\.routeId\);/,
+    'route filtering must go through lib/routes.routeStops — never a hand-rolled filter',
+  );
+  const after = slice(app, 'async function afterLogin', 'async function logout');
+  assert.match(after, /await showRoutes\(\)/, 'afterLogin must land on the picker');
+  assert.doesNotMatch(after, /showStops\(\)/, 'afterLogin must not jump straight into a route');
+  const bootFn = slice(app, 'async function boot', 'boot().catch');
+  assert.match(bootFn, /await showRoutes\(\)/, 'boot must land on the picker');
+  assert.doesNotMatch(bootFn, /\n\s*(?:await )?showStops\(\)/, 'boot must not open a route directly');
+});

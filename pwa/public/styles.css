@@ -142,6 +142,32 @@ h2 { font-size: 1.25rem; margin: 4px 0 12px; }
 
 .stop-list { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
 
+/* Route picker (2026-12-16): one card per route, small detail line. */
+.route-list { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+
+.route-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  min-height: 96px;
+  padding: 12px 14px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.route-head { display: flex; align-items: center; gap: 8px; }
+.route-code { font-weight: 700; font-size: 1.15rem; }
+.route-chevron { margin-left: auto; color: var(--muted); font-size: 1.3rem; line-height: 1; }
+.route-detail { color: var(--muted); font-size: 0.9rem; }
+.route-status { font-size: 0.85rem; color: var(--muted); }
+.route-status.saved { color: var(--ok); font-weight: 600; }
+
 .stop-card {
   display: flex;
   gap: 12px;
