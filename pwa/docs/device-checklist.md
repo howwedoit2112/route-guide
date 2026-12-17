@@ -36,11 +36,11 @@ violates the honest-docs rule.
 
 | # | Row | Expected | Result / date |
 |---|-----|----------|---------------|
-| B1 | Add-to-home-screen install | Standalone launch (no URL bar) + icon + splash | _pending_ |
-| B2 | Real camera capture at a stop | Photo queues → survives restart → uploads on signal | _pending_ |
-| B3 | Maps link-out | Opens Google Maps (needs signal by nature — recorded as such, not a failure) | _pending_ |
-| B4 | Android IDB eviction spot-check | Real eviction behavior observed; app degrades honestly (not a blank list at a farm gate) | _pending_ |
-| B5 | Re-run A5 + A3 offline rows on-device | Same outcomes as Stage A | _pending_ |
+| B1 | Add-to-home-screen install | Standalone launch (no URL bar) + icon + splash | PASS 2026-12-16 (LG V60, Brave 1.101.66 / Chromium 159, Android 16 LineageOS 23.2, **no Play Services**): Brave menu → "Install and create shortcut" → Install → system sheet "Add to home screen" → **Routes** icon on home screen → tap → `WebappActivity`, `matchMedia('(display-mode: standalone)').matches === true`, no URL bar. Splash not captured (cold start too fast to grab). `phone-gate/b1-*.png` |
+| B2 | Real camera capture at a stop | Photo queues → survives restart → uploads on signal | PASS 2026-12-16: "Take photo" → `org.lineageos.aperture` camera (Brave camera permission prompted once, granted) → shutter + Confirm → Photos (1). Offline: "photo saved on this device — will upload when online — 1 pending" → `am force-stop` Brave + relaunch from icon → still **1 pending / 1 photo** → airplane off → **0 pending**, photo row on server. Online capture uploads immediately. Both test photos soft-deleted afterwards. `phone-gate/b2-*.png` |
+| B3 | Maps link-out | Opens Google Maps (needs signal by nature — recorded as such, not a failure) | PASS 2026-12-16: "Open in Maps" → in-app tab to Google Maps web (no native Maps app on a no-GMS build) → interstitial "Upgrade to a smarter Google Maps" → "No thanks" → pin at 41.473762, -85.909933 for Powerline Jr. `phone-gate/b3-maps*.png` |
+| B4 | Android IDB eviction spot-check | Real eviction behavior observed; app degrades honestly (not a blank list at a farm gate) | NOT OBSERVED 2026-12-16 — genuine OS eviction needs real device storage pressure and cannot be triggered on demand over adb; the honest-degradation case is covered by A7 (site data cleared → "No route is saved on this device yet."). Not claimed as exercised. `_pending_` |
+| B5 | Re-run A5 + A3 offline rows on-device | Same outcomes as Stage A | PASS 2026-12-16: airplane mode → reload → "Offline — showing what is saved on this device." + 9 stops in route order (Kirkdorffer yard first, Foremost last) with thumbnails; offline directions edit → "queued — will sync — 1 pending" → force-stop + relaunch → 1 pending kept → online → 0 pending, server `directions_text` updated. Test edit reverted and test photos removed afterwards (prod back to 0 photos, stop 1 directions NULL). `phone-gate/b5-*.png` |
 
 ## Anomalies / notes
 
@@ -64,3 +64,22 @@ _appended during execution with dates — anomalies are findings, not failures t
   A2–A10 BLOCKED verdicts (non-booting app on stale edge-cached assets) are all superseded by
   real verdicts; its raw per-row evidence was pruned from scratch and survives only as the
   summary report.
+- 2026-12-16 (Stage B): rows were run on the **LG V60 phone** (USB adb), not the Galaxy Tab S6
+  — the phone was connected and stands in as the device. Tab S6 re-run still open (B4 and the
+  camera row are the ones most worth repeating there). Evidence + the CDP driver used:
+  `.superpowers/sdd/2026-12-09-route-guide-pwa-v1/phone-gate/` (`cdp_phone.py` over
+  `adb forward tcp:9223 localabstract:chrome_devtools_remote`).
+- 2026-12-16 (Stage B): on this no-GMS LineageOS build Brave's **Install** produces a
+  Brave-owned shortcut (the icon carries the Brave badge; `pm list packages -3` shows no
+  separate webapk package) — yet it launches **standalone** via `WebappActivity`, so B1 passes
+  without a Play-minted WebAPK. It also means no Play Store install path exists on this device:
+  the shipped APK/TWA (Task 8) is the real distribution route.
+- 2026-12-16 (Stage B): the stop list rendered **"no map" for all 9 cards** before the offline
+  copy existed; once the copy downloaded, thumbnails only appeared after the next render
+  (Continue offline / reload) even though IDB already held all 9 blobs
+  (`createImageBitmap` on `loc:N:thumb` succeeds). A render-freshness nit, not data loss —
+  `showStops()` is not re-run when the download completes while the list is on screen.
+- 2026-12-16 (Stage B): no native Google Maps app is installed (no Play Services), so "Open in
+  Maps" opens Google Maps **web** inside the app window (with a "Upgrade to a smarter Google
+  Maps" interstitial first). Recorded as pass per the row's "needs signal by nature" wording.
+
