@@ -328,6 +328,32 @@ def create_app(db_path: str, mirror_target: str | None = None) -> FastAPI:
     def me(user=Depends(require_user)):
         return _user_payload(user)
 
+    @app.delete("/api/users/{user_id}")
+    def disable_user(
+        user_id: int,
+        user=Depends(require_admin),
+        conn=Depends(get_conn),
+    ):
+        """Admin only: deactivate an account (the v1 'delete').
+
+        The row stays — it still attributes the user's photos/edits — but `active=0`
+        refuses login, `require_user` rejects its tokens, and the sessions are dropped
+        now instead of waiting for the next prune. Idempotent; disabling yourself is
+        refused so the last admin cannot lock the door behind them.
+        """
+        row = conn.execute(
+            "SELECT id, role, active FROM users WHERE id=?", (user_id,)
+        ).fetchone()
+        if row is None:
+            return _error(404, "not_found")
+        if row["id"] == user["id"]:
+            return _error(400, "cannot_disable_self")
+        if row["active"]:
+            conn.execute("UPDATE users SET active=0 WHERE id=?", (user_id,))
+            conn.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+            conn.commit()
+        return {"ok": True, "user_id": user_id, "active": 0}
+
     # --- routes / locations / stops (Task 3) ------------------------------
 
     @app.post("/api/routes", status_code=201)

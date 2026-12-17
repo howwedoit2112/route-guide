@@ -313,3 +313,26 @@ def test_module_app_builds():
     assert isinstance(app_main.app, FastAPI)
     paths = {route.path for route in app_main.app.routes}
     assert {"/api/register", "/api/login", "/api/logout", "/api/me", "/api/health"} <= paths
+
+
+def test_admin_disable_user_endpoint(client, admin, driver, conn):
+    """DELETE /api/users/{id} is the v1 'delete': active=0, sessions dropped,
+    the token is refused at once and login is refused afterwards."""
+    # a driver cannot disable anyone, an admin cannot disable themselves,
+    # and an unknown id is a 404
+    assert client.delete(f"/api/users/{admin['id']}", headers=_auth(driver)).status_code == 403
+    assert client.delete(f"/api/users/{admin['id']}", headers=_auth(admin)).status_code == 400
+    assert client.delete("/api/users/999999", headers=_auth(admin)).status_code == 404
+
+    assert client.get("/api/me", headers=_auth(driver)).status_code == 200
+    r = client.delete(f"/api/users/{driver['id']}", headers=_auth(admin))
+    assert r.status_code == 200
+    assert r.json() == {"ok": True, "user_id": driver["id"], "active": 0}
+
+    assert client.get("/api/me", headers=_auth(driver)).status_code == 401
+    assert conn.execute("SELECT active FROM users WHERE id=?", (driver["id"],)).fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM sessions WHERE user_id=?", (driver["id"],)).fetchone()[0] == 0
+    assert _login(client, driver["username"], ADMIN_PW).status_code == 401
+
+    again = client.delete(f"/api/users/{driver['id']}", headers=_auth(admin))
+    assert again.status_code == 200 and again.json()["active"] == 0

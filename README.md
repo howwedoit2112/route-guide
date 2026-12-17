@@ -315,13 +315,17 @@ URL stays down until someone logs in. Hardening the connector to start-at-boot i
 phase 2. Under SYSTEM the NAS mirror also reports `error` until the task runs as a
 user with share credentials (Service caveats).
 
-### Throwaway driver account
+### Throwaway driver account — deactivated 2026-12-16
 
 `throwaway-task8` (role `driver`, display name "Throwaway driver (Task 8
 public-path check)") was created on 2026-12-09 to prove register → login → sync
-over the public URL. **v1 has no user-delete endpoint**, so it stays — the first
-driver account, dormant, holding no data of its own. Its password was never
-recorded. Remove it whenever a delete/disable path exists.
+over the public URL. Its password was never recorded and it holds no data.
+
+**Retired 2026-12-16** with the new admin endpoint `DELETE /api/users/{id}` — the v1
+"delete": the row stays (photos/edits still attribute to it) but `active=0` refuses
+login, `require_user` rejects its tokens, and its sessions are dropped at once.
+Idempotent; an admin disabling themselves gets `400 cannot_disable_self` so the last
+admin can't lock the door behind them. `throwaway-task8` now reads `active=0`.
 
 ### `mirror:"stale"` on an idle server (by design)
 

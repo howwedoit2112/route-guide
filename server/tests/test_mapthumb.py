@@ -219,3 +219,30 @@ def test_coords_change_regenerates(conn, thumb_root):
 
     assert len(refetch.calls) == 4
     assert json.loads(meta_path.read_text())["hash"] != old_hash
+
+
+# --- F4 (Task 9 review, accepted defer) — atomic write pinned ---------------
+
+def test_atomic_write_replaces_and_leaves_no_temp(tmp_path):
+    """m-g (`path.write_bytes`) must not survive: `_atomic_write` lands through
+    os.replace and leaves no `.tmp` sibling behind on success."""
+    target = tmp_path / "1.jpg"
+    mapthumb._atomic_write(target, b"first")
+    assert target.read_bytes() == b"first"
+    mapthumb._atomic_write(target, b"second")
+    assert target.read_bytes() == b"second"
+    assert [p.name for p in tmp_path.iterdir()] == ["1.jpg"]
+
+
+def test_atomic_write_failure_keeps_previous_and_cleans_temp(tmp_path, monkeypatch):
+    target = tmp_path / "1.jpg"
+    mapthumb._atomic_write(target, b"good")
+
+    def boom(src, dst):
+        raise OSError("simulated replace failure")
+
+    monkeypatch.setattr(mapthumb.os, "replace", boom)
+    with pytest.raises(OSError):
+        mapthumb._atomic_write(target, b"torn")
+    assert target.read_bytes() == b"good", "a failed write must not clobber the previous file"
+    assert [p.name for p in tmp_path.iterdir()] == ["1.jpg"], "temp must be cleaned up on failure"
