@@ -26,7 +26,7 @@ violates the honest-docs rule.
 | A3 | Devtools offline: browse the stop list | All 9 stops render, route order (yard first, delivery plant last) | PASS 2026-12-16: offline reload, 9 cards, Kirkdorffer yard first, Foremost Farms USA - Greenville Dairy Campus last — `…/A3-offline-stops.png` |
 | A4 | Offline thumbnails | 3 placeholder cards + 2 "approx — verify on site" bands (numbers verified against `seed/stops.csv`); no client-invented map data | PASS 2026-12-16: placeholders are drawn IMAGES not DOM nodes; vision-verified Conrad = gray "no map location" card, Nor-Bert + Foremost = mosaic with baked approx band; locations 1/5/8 no-coord trio matches seed — `…/A4-list-offline.png`, `…/mapthumbs/4.jpg,5.jpg,9.jpg` |
 | A5 | Queued edits survive restart | Edit a stop offline → restart the app → edit still queued/pending → syncs when back online | PASS 2026-12-16: "1 pending" before AND after restart + card badge; back online → "0 pending" — `…/A5-after-restart-offline.png` |
-| A6 | Two-device LWW (I6.2) | Driver A edits notes offline; driver B edits the same field in another device/browser profile; A syncs — documented outcome must match the README claim Task 9 writes | BLOCKED 2026-12-16: needs a second device/browser profile; not runnable from one headless Chrome |
+| A6 | Two-device LWW (I6.2) | Driver A edits notes offline; driver B edits the same field in another device/browser profile; A syncs — documented outcome must match the README claim Task 9 writes | PASS 2026-12-16 on **production** (same user `derek`): device A = LG V60 (Brave standalone, airplane mode), device B = headless Chrome on PC1 (fresh profile), field `stops.directions_text` on **Powerline Jr.** (stop 2). A offline → `LWW-PHONE-A-1797470988373`, "queued — will sync — 1 pending", server still NULL. B online → `LWW-PC-B-1797470988373`, server `LWW-PC-B-1797470988373` @ `2026-12-17T01:30:02Z`. A back online → auto-sync → server **`LWW-PHONE-A-1797470988373`** @ `01:30:10Z`, phone IDB = A, queue 0. **Outcome: last writer wins, whole-field** — A's later PATCH overwrote B's newer online edit; no field merge and no server-side `updated_at` arbitration (matches the 2026-12-10 staging result). Cleanup: `directions_text` PATCHed back to NULL, phone synced to NULL, 0 pending. `phone-gate/run_a6_prod.py`, `a6-prod-result.json`, `a6-A-queued-offline.png` |
 | A7 | Clear-site-data (I6.3) | App says "not downloaded" — never an empty stop list | PASS 2026-12-16: IDB+caches cleared → "No route is saved on this device yet.", 0 cards — `…/A7-after-clear.png` |
 | A8 | Partial download | Kill the network mid-download → "incomplete — N of M" (not 6 of 9 presented as whole) | PASS 2026-12-16 (network throttled to 30 KB/s; server killed mid-download): "incomplete — 1 of 9 / 1 of 9 saved. 8 items failed" — `…/A8-partial-real.png` |
 | A9 | Logout | Clears the token (current behavior: ALL local stores → 0; confirm-when-pending fires) | PASS 2026-12-16: confirm dialog fired once with 1 pending; login screen shown; all 7 stores = 0 — `…/A9-logout-final.png` |
@@ -99,4 +99,9 @@ _appended during execution with dates — anomalies are findings, not failures t
 - 2026-12-16 (Stage B): no native Google Maps app is installed (no Play Services), so "Open in
   Maps" opens Google Maps **web** inside the app window (with a "Upgrade to a smarter Google
   Maps" interstitial first). Recorded as pass per the row's "needs signal by nature" wording.
+- 2026-12-16 (A6 on prod, minor observation): after A's queue drained (`0 pending` in the sync
+  bar, server updated) the detail screen's save-status line still read "queued — will sync"
+  until the screen was re-entered — the status text is not refreshed by the sync that drains the
+  queue. Cosmetic; not a row failure.
+
 
